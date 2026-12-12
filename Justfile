@@ -87,3 +87,7 @@ clean:
     just -f devnet/Justfile clean
     rm -f blueprint/plutus.json
     @echo '{{BOLD + GREEN}}✓ Clean complete{{NORMAL}}'
+
+# The web app. Needs a Preprod project id in frontend/.env.local.
+frontend: build-on-chain
+    cd frontend && npm install --no-fund --no-audit && npm run dev -- --host

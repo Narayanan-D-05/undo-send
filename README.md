@@ -34,6 +34,26 @@ listed in [docs/preprod-runs.md](docs/preprod-runs.md).
 | `off-chain/src/keeper.ts`, `notify.ts`, `cli.ts` | refund keeper, webhook notifications, command line |
 | `on-chain/validators/agent_receiver.ak`, `off-chain/src/agent.ts` | example agent wallet that receives sends |
 | `off-chain/src/e2e.integration.test.ts` | end-to-end scenarios, on a devnet or on Preprod |
+| `frontend/` | the web app (Vite, React, three.js) |
+
+## Web app
+
+A landing page and, at `/app`, the app itself: send, outbox, inbox and trusted
+recipients, with your payments drawn on the rail as they wait. It talks to the
+deployed Preprod instance through any CIP-30 wallet set to Preprod.
+
+```bash
+cp frontend/.env.example frontend/.env.local
+# set VITE_BLOCKFROST_PROJECT_ID to a Preprod project id from blockfrost.io
+just frontend                       # http://localhost:5173
+```
+
+`/app?demo=1` adds two buttons: one fills in an address nobody holds a key for,
+the other tries to claim your own send before its window opens, so you can watch
+the network refuse it.
+
+The project id is compiled into the pages, so anyone who can open a hosted build
+can read it. Use a key that is only for Preprod.
 
 ## Build and test
 
@@ -134,6 +154,9 @@ await client.send(wallet, { to, assets: [{ unit: "lovelace", quantity: 10_000_00
 - **Script senders** are accepted by the validator but the SDK only sends from
   key wallets.
 - **Notifications are webhook only**; there is no browser push.
+- **The web app uses Blockfrost only**, on Preprod only.
+- **The look-alike warning and the trusted list know only this browser.** A
+  trust receipt stores a hash of the recipient, so the chain cannot name them.
 - **`XMLHttpRequest is not defined`** from a command means a Blockfrost request
   got no response: the Mesh provider hides the network error. Run it again.
 - The contracts-library packages are pre-release and unaudited, and so is this.
@@ -145,3 +168,7 @@ await client.send(wallet, { to, assets: [{ unit: "lovelace", quantity: 10_000_00
 - Settings and `is_authorized` from
   [contracts-library](https://github.com/input-output-hk/contracts-library).
 - Aiken stdlib and fuzz, MeshJS, blakejs.
+- Web app, used as published packages: React, Vite and its React, wasm and
+  node-polyfill plugins, three.js, Astryx (core and neutral theme), StyleX,
+  Hairline figures (`@lucasmarkes/hairline`), buffer and process (all MIT), and
+  the Schibsted Grotesk and DM Mono fonts (SIL OFL 1.1). Vitest for tests.

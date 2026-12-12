@@ -1,0 +1,39 @@
+{
+  "name": "undo-send-frontend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "predev": "npm run sdk",
+    "prebuild": "npm run sdk",
+    "sdk": "npm --prefix ../off-chain install --no-fund --no-audit --loglevel=error && npm --prefix ../off-chain run --silent build",
+    "dev": "vite",
+    "build": "tsc --noEmit && node --max-old-space-size=4096 node_modules/vite/bin/vite.js build",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@astryxdesign/core": "^0.7.23",
+    "@astryxdesign/theme-neutral": "^0.7.23",
+    "@fontsource-variable/schibsted-grotesk": "^5.3.1",
+    "@fontsource/dm-mono": "^5.3.1",
+    "@lucasmarkes/hairline": "^0.5.1",
+    "@meshsdk/core": "2.0.1",
+    "@stylexjs/stylex": "^0.19.2",
+    "@undo-send/sdk": "file:../off-chain",
+    "buffer": "^6.0.3",
+    "process": "^0.11.10",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@types/three": "^0.187.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "typescript": "^5.9.0",
+    "vite": "^7.0.0",
+    "vite-plugin-node-polyfills": "^0.28.0",
+    "vite-plugin-wasm": "^3.6.0",
+    "vitest": "^3.2.0"
+  }
+}

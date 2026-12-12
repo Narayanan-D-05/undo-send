@@ -45,3 +45,7 @@ e2e-report.devnet.md
 # Written by Yaci DevKit while a devnet runs
 devnet/logs/
 devnet/yaci-cli.history
+
+# Frontend secrets and screenshots
+frontend/.env.local
+frontend/.env
