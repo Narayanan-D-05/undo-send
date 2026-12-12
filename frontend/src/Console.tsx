@@ -229,7 +229,7 @@ export function Console() {
         <section className="yard">
           <Rail state={{ parcels }} label={`${parcels.length} payments on the rail`} />
           <p className="hint">
-            {sends === null ? "Reading the chain…" : session ? `Your payments on the rail: ${shown.length}` : `Payments waiting on this contract: ${shown.length}`}
+            {!configured ? "No chain data without a project id." : sends === null ? "Reading the chain…" : session ? `Your payments on the rail: ${shown.length}` : `Payments waiting on this contract: ${shown.length}`}
           </p>
         </section>
       </main>
