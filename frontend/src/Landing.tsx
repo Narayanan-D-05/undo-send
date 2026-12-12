@@ -167,26 +167,37 @@ export function Landing() {
           <article>
             <Terminal />
             <h3>A few SDK calls</h3>
+            <p>Send, claim, cancel and refund from one TypeScript client, with a keeper that returns expired payments.</p>
             <pre>{`const client = new UndoSend({
   provider, deployment,
   network: "preprod" });
-
 await client.send(wallet, req);
 await client.claim(s, payee);
-await client.cancel(s, wallet);
-
-$ just keeper  # refunds
-$ just notify  # webhooks`}</pre>
+await client.cancel(s, wallet);`}</pre>
           </article>
           <article>
             <Padlock />
             <h3>Rules live on chain</h3>
             <p>One Aiken validator holds the funds. Fees and delays come from a ContractsLibrary Settings UTxO, with hard caps in the script.</p>
+            <pre>{[
+              `new wait    ${params ? `${Math.round(params.minUntrustedDelayMs / 60_000)} min` : "…"}`,
+              `claim fee   ${params ? `${(params.feeBps / 100).toFixed(2)}%` : "…"}`,
+              `keeper tip  ${params ? `${params.keeperTipLovelace / 1e6} ADA` : "…"}`,
+              `expiry      ${params ? `${params.minExpiryMs / 3_600_000} h to ${Math.round(params.maxExpiryMs / 86_400_000)} days` : "…"}`,
+              "pause       stops claims only",
+              "cancel      always open",
+            ].join("\n")}</pre>
           </article>
           <article>
             <Relay />
             <h3>Agents can receive</h3>
             <p>A script recipient approves its claim by running as a withdraw-0, so smart wallets and agents can be paid the same way.</p>
+            <pre>{`$ just agent
+$ just agent-register
+$ just send <to> <amt> --script
+$ just agent-claim <tx#ix>
+$ just agent-sweep
+$ just notify`}</pre>
           </article>
         </div>
       </section>
