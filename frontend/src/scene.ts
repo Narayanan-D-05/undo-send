@@ -1,11 +1,8 @@
-// The one 3D picture of the product: a parcel on a rail from sender to
-// recipient, stopping at a gate (the claim window). Isometric line drawing:
-// solids filled with the page colour so they hide what is behind, edges drawn
-// in ink. The landing page plays stories on it; the app shows real sends.
+// The one 3D picture of the product: a parcel on a rail from a post counter to
+// a mailbox, stopping at a barrier (the claim window). A small lit model seen
+// isometrically. The landing page plays stories on it; the app shows real sends.
 import * as THREE from "three";
-import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
-import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
-import { LineMaterial } from "three/addons/lines/LineMaterial.js";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 
 export type Story = "hold" | "poison" | "claim" | "cancel" | "return";
 
@@ -93,92 +90,126 @@ function liveFrame(parcels: Parcel[]): Frame {
 export function createScene(host: HTMLElement, palette: Palette, initial: SceneState) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
   host.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 100);
   camera.position.set(12, 10, 12);
-  camera.lookAt(0, 0.6, 0);
+  camera.lookAt(0, 0.2, 0);
 
-  const paper = new THREE.Color(palette.paper);
-  const fill = new THREE.MeshBasicMaterial({ color: paper, polygonOffset: true, polygonOffsetFactor: 4, polygonOffsetUnits: 8 });
-  const hotFill = new THREE.MeshBasicMaterial({ color: palette.accent, polygonOffset: true, polygonOffsetFactor: 4, polygonOffsetUnits: 8 });
-  const darkFill = new THREE.MeshBasicMaterial({ color: palette.ink, polygonOffset: true, polygonOffsetFactor: 4, polygonOffsetUnits: 8 });
-  const stroke = (color: string, linewidth: number, opacity = 1, dashed = false) =>
-    new LineMaterial({ polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -16, color: new THREE.Color(color).getHex(), linewidth, transparent: opacity < 1, opacity, dashed, dashSize: 0.28, gapSize: 0.18 });
-  const ink = stroke(palette.ink, 1.3);
-  const faint = stroke(palette.ink, 1, 0.16);
-  const accent = stroke(palette.accent, 1.8, 1, true);
-  const onHot = stroke(palette.paper, 1.3);
-  const materials = [ink, faint, accent, onHot];
+  scene.add(new THREE.HemisphereLight("#fffaf0", "#c9a97c", 2.1));
+  const sun = new THREE.DirectionalLight("#fff1dc", 1.7);
+  sun.position.set(-5, 12, 7);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.radius = 5;
+  sun.shadow.normalBias = 0.03;
+  Object.assign(sun.shadow.camera, { left: -13, right: 13, top: 10, bottom: -10, near: 1, far: 40 });
+  scene.add(sun);
 
-  const lines = (points: number[], material: LineMaterial) => {
-    const geometry = new LineSegmentsGeometry().setPositions(points);
-    const line = new LineSegments2(geometry, material);
-    if (material.dashed) line.computeLineDistances();
-    return line;
-  };
+  const matte = (color: string) => new THREE.MeshStandardMaterial({ color, roughness: 0.65 });
+  const ink = matte(palette.ink);
+  const accent = matte(palette.accent);
+  const paper = matte("#fffaf0");
+  const sand = matte("#eadcbf");
+  const deck = matte("#f3e9d3");
+  const kraft = matte("#d79f5f");
+  const wood = matte("#a9825a");
+  const leaf = matte("#7f8f5c");
+  const open = matte("#4f7d4a");
 
-  function solid(geometry: THREE.BufferGeometry, face = fill, edge = ink) {
-    const group = new THREE.Group();
-    const mesh = new THREE.Mesh(geometry, face);
-    // The fill sits just inside the outline, so it cannot cover its own edges.
-    geometry.computeBoundingBox();
-    const size = geometry.boundingBox!.getSize(new THREE.Vector3());
-    mesh.scale.set(...(size.toArray().map((d) => Math.max(0.8, 1 - 0.04 / d)) as [number, number, number]));
-    const edges = new THREE.EdgesGeometry(geometry, 25);
-    group.add(mesh, lines(Array.from(edges.attributes.position!.array), edge));
-    edges.dispose();
-    return group;
+  function mesh(geometry: THREE.BufferGeometry, material: THREE.Material, x = 0, y = 0, z = 0) {
+    const m = new THREE.Mesh(geometry, material);
+    m.position.set(x, y, z);
+    m.castShadow = m.receiveShadow = true;
+    return m;
   }
-  const box = (w: number, h: number, d: number, x: number, y: number, z: number, face = fill, edge = ink) => {
-    const group = solid(new THREE.BoxGeometry(w, h, d), face, edge);
-    group.position.set(x, y, z);
-    return group;
-  };
+  const box = (w: number, h: number, d: number, material: THREE.Material, x = 0, y = 0, z = 0, round = 0.06) =>
+    mesh(new RoundedBoxGeometry(w, h, d, 3, Math.min(round, w / 2.1, h / 2.1, d / 2.1)), material, x, y, z);
+  const cylinder = (r: number, h: number, material: THREE.Material, x = 0, y = 0, z = 0) =>
+    mesh(new THREE.CylinderGeometry(r, r, h, 24), material, x, y, z);
+  const ball = (r: number, material: THREE.Material, x = 0, y = 0, z = 0) =>
+    mesh(new THREE.SphereGeometry(r, 24, 16), material, x, y, z);
 
-  // Ruled floor.
-  const floor: number[] = [];
-  for (let i = -10; i <= 10; i++) floor.push(-10, -0.52, i, 10, -0.52, i, i, -0.52, -10, i, -0.52, 10);
-  scene.add(lines(floor, faint));
+  // The board everything stands on, and the shadow it throws on the page.
+  scene.add(box(18, 0.6, 6.6, sand, 0, -0.85, 0, 0.3));
+  const shade = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.ShadowMaterial({ opacity: 0.13 }));
+  shade.rotation.x = -Math.PI / 2;
+  shade.position.y = -1.45;
+  shade.receiveShadow = true;
+  scene.add(shade);
 
-  // Rail and sleepers.
-  const rail: number[] = [];
-  for (const z of [-0.55, 0.55]) rail.push(SENDER, -0.5, z, RECIPIENT, -0.5, z);
-  for (let x = SENDER + 0.5; x < RECIPIENT; x += 0.55) rail.push(x, -0.51, -0.75, x, -0.51, 0.75);
-  scene.add(lines(rail, ink));
+  // The track.
+  scene.add(box(12.4, 0.08, 1.9, deck, 0, -0.54, 0, 0.04));
+  for (let x = SENDER + 0.4; x < RECIPIENT; x += 0.6) scene.add(box(0.2, 0.06, 1.5, wood, x, -0.5, 0, 0.03));
+  for (const z of [-0.55, 0.55]) scene.add(box(12, 0.08, 0.1, ink, 0, -0.45, z, 0.04));
 
-  // The two ends: a sender's counter and a recipient's box, each a stepped plinth.
-  for (const [x, tall] of [[SENDER - 1.2, 1.5], [RECIPIENT + 1.2, 0.9]] as const) {
-    scene.add(box(2.2, 0.25, 3.2, x, -0.38, 0), box(1.7, 0.25, 2.6, x, -0.13, 0), box(1.1, tall, 1.6, x, tall / 2, 0));
-    scene.add(box(0.7, 0.08, 1.2, x, tall + 0.05, 0));
+  // Sender: a post counter with a striped awning.
+  const counter = new THREE.Group();
+  counter.position.set(SENDER - 1.45, -0.55, 0);
+  counter.add(box(2.3, 0.22, 3.1, deck, 0, 0.11, 0, 0.1));
+  counter.add(box(1.5, 1.5, 2.2, paper, -0.1, 0.97, 0, 0.14));
+  counter.add(box(0.06, 0.65, 1.3, ink, 0.67, 1.02, 0, 0.02));
+  counter.add(box(0.3, 0.1, 1.55, wood, 0.76, 0.66, 0, 0.03));
+  counter.add(box(1.8, 0.18, 2.5, ink, -0.1, 1.82, 0, 0.08));
+  for (let i = 0; i < 6; i++) {
+    const strip = box(0.62, 0.09, 0.34, i % 2 ? paper : accent, 0.92, 1.56, -0.85 + i * 0.34, 0.03);
+    strip.rotation.z = -0.32;
+    counter.add(strip);
+  }
+  scene.add(counter);
+
+  // Recipient: a mailbox with its flag up.
+  const mailbox = new THREE.Group();
+  mailbox.position.set(RECIPIENT + 1.45, -0.55, 0);
+  mailbox.add(box(2.3, 0.22, 3.1, deck, 0, 0.11, 0, 0.1));
+  mailbox.add(box(0.28, 1, 0.28, wood, 0, 0.7, 0, 0.05));
+  mailbox.add(box(1.5, 0.7, 1.15, ink, 0, 1.52, 0, 0.1));
+  const barrel = cylinder(0.575, 1.5, ink, 0, 1.86, 0);
+  barrel.rotation.z = Math.PI / 2;
+  mailbox.add(barrel);
+  mailbox.add(box(0.05, 0.3, 0.7, paper, -0.77, 1.66, 0, 0.02));
+  mailbox.add(box(0.07, 0.85, 0.07, accent, 0.15, 2.05, 0.64, 0.02), box(0.45, 0.28, 0.07, accent, -0.04, 2.34, 0.64, 0.02));
+  scene.add(mailbox);
+
+  // A few trees, to give it scale.
+  for (const [x, z, k] of [[-4.3, -2.5, 1], [-3.5, -2.7, 0.7], [3.2, -2.5, 0.85], [4.4, -2.7, 1.1], [-7.9, 2.5, 0.6], [2.4, 2.6, 0.6]] as const) {
+    const tree = new THREE.Group();
+    tree.position.set(x, -0.55, z);
+    tree.scale.setScalar(k);
+    tree.add(cylinder(0.08, 0.5, wood, 0, 0.25, 0), ball(0.42, leaf, 0, 0.8, 0), ball(0.28, leaf, 0.18, 1.15, 0.05));
+    scene.add(tree);
   }
 
-  // The gate: two posts and an arm that lifts when the claim window is open.
-  scene.add(box(0.4, 1.2, 0.4, 0, 0.1, -1.7), box(0.4, 0.9, 0.4, 0, -0.05, 1.7));
+  // The barrier: a striped arm between two posts, lifted when claims are open.
+  const lamp = ball(0.17, accent, 0, 0.95, -1.5);
+  scene.add(box(0.46, 1.35, 0.46, ink, 0, 0.12, -1.5, 0.12), lamp, box(0.36, 0.8, 0.36, ink, 0, -0.14, 1.4, 0.1));
   const arm = new THREE.Group();
-  arm.position.set(0, 0.5, -1.7);
-  const beam = box(0.18, 0.18, 3.5, 0, 0, 1.75);
-  arm.add(beam);
-  for (const z of [0.9, 1.9, 2.9]) arm.add(box(0.2, 0.2, 0.32, 0, 0, z, darkFill));
+  arm.position.set(0, 0.42, -1.5);
+  for (let i = 0; i < 7; i++) arm.add(box(0.2, 0.2, 0.44, i % 2 ? paper : accent, 0, 0, 0.22 + i * 0.44, 0.04));
   scene.add(arm);
 
-  // A would-be thief: a dark block on the wrong side of the gate.
-  const stranger = box(0.9, 1.1, 0.9, 4, 0.05, 0, darkFill, onHot);
+  // A would-be thief on the wrong side of the barrier.
+  const stranger = new THREE.Group();
+  stranger.position.set(4, -0.5, 0);
+  stranger.add(mesh(new THREE.CapsuleGeometry(0.4, 0.5, 8, 24), ink, 0, 0.65, 0), ball(0.32, ink, 0, 1.45, 0));
+  stranger.add(box(0.06, 0.13, 0.46, paper, -0.3, 1.49, 0, 0.02), box(0.02, 0.06, 0.1, ink, -0.335, 1.49, -0.1, 0.005), box(0.02, 0.06, 0.1, ink, -0.335, 1.49, 0.1, 0.005));
   scene.add(stranger);
 
   // The way home after expiry.
-  const arcPoints: number[] = [];
-  const at = (k: number) => [lerp(HELD, SENDER, k), Math.sin(Math.PI * k) * 2.6 + 0.1, 0];
-  for (let i = 0; i < 40; i++) arcPoints.push(...at(i / 40), ...at((i + 1) / 40));
-  const arc = lines(arcPoints, accent);
+  const arc = new THREE.Group();
+  for (let i = 1; i < 18; i++) {
+    const k = i / 18;
+    arc.add(ball(0.08, accent, lerp(HELD, SENDER, k), Math.sin(Math.PI * k) * 2.6 + 0.2, 0));
+  }
   scene.add(arc);
 
   const captions = (
     [
-      ["Sender", new THREE.Vector3(SENDER - 1.2, -0.5, 1.9)],
-      ["Claim window", new THREE.Vector3(0, -0.5, 2.6)],
-      ["Recipient", new THREE.Vector3(RECIPIENT + 1.2, -0.5, 1.9)],
+      ["Sender", new THREE.Vector3(SENDER - 0.2, -1.15, 3.3)],
+      ["Claim window", new THREE.Vector3(0, -1.15, 3.3)],
+      ["Recipient", new THREE.Vector3(RECIPIENT + 0.8, -1.15, 3.3)],
     ] as const
   ).map(([text, at]) => {
     const element = document.createElement("span");
@@ -188,16 +219,18 @@ export function createScene(host: HTMLElement, palette: Palette, initial: SceneS
     return { element, at };
   });
 
-  const parcelGeometry = new THREE.BoxGeometry(1.35, 0.7, 1);
-  type Drawn = { group: THREE.Group; mesh: THREE.Mesh; seal: LineSegments2; edge: LineSegments2 };
+  // One set of shapes for every parcel.
+  const body = new RoundedBoxGeometry(1.35, 0.7, 1, 3, 0.09);
+  const band = new RoundedBoxGeometry(0.24, 0.72, 1.02, 3, 0.05);
+  const label = new THREE.BoxGeometry(0.36, 0.02, 0.5);
+  type Drawn = { group: THREE.Group; mesh: THREE.Mesh };
   const drawn = new Map<string, Drawn>();
   function makeParcel(): Drawn {
-    const group = solid(parcelGeometry);
-    // Envelope fold on the lid.
-    const seal = lines([-0.675, 0.352, -0.5, 0, 0.352, 0.08, 0, 0.352, 0.08, 0.675, 0.352, -0.5], ink);
-    group.add(seal);
+    const group = new THREE.Group();
+    const wrapped = mesh(body, kraft);
+    group.add(wrapped, mesh(band, paper), mesh(label, paper, 0.4, 0.36, 0));
     scene.add(group);
-    return { group, mesh: group.children[0] as THREE.Mesh, edge: group.children[1] as LineSegments2, seal };
+    return { group, mesh: wrapped };
   }
 
   let state = initial;
@@ -218,6 +251,7 @@ export function createScene(host: HTMLElement, palette: Palette, initial: SceneS
 
     gate = lerp(gate, frame.gate, live ? glide : still.matches ? 1 : 0.35);
     arm.rotation.x = -gate * (Math.PI / 2.1);
+    lamp.material = gate > 0.5 ? open : accent;
     arc.visible = frame.arc;
     stranger.visible = frame.stranger !== null;
     if (frame.stranger !== null) stranger.position.x = frame.stranger;
@@ -228,15 +262,14 @@ export function createScene(host: HTMLElement, palette: Palette, initial: SceneS
       let parcel = drawn.get(pose.id);
       if (!parcel) {
         parcel = makeParcel();
-        parcel.group.position.set(live ? SENDER : pose.x, pose.y, pose.z);
+        parcel.group.position.set(live ? SENDER : pose.x, pose.y - 0.1, pose.z);
         drawn.set(pose.id, parcel);
       }
       const k = live ? glide : still.matches ? 1 : 0.22;
       parcel.group.position.x = lerp(parcel.group.position.x, pose.x, k);
-      parcel.group.position.y = lerp(parcel.group.position.y, pose.y - 0.14, k);
+      parcel.group.position.y = lerp(parcel.group.position.y, pose.y - 0.06, k);
       parcel.group.position.z = lerp(parcel.group.position.z, pose.z, k);
-      parcel.mesh.material = pose.hot ? hotFill : fill;
-      parcel.edge.material = parcel.seal.material = pose.hot ? onHot : ink;
+      parcel.mesh.material = pose.hot ? accent : kraft;
     }
     for (const [id, parcel] of drawn) {
       if (seen.has(id)) continue;
@@ -258,8 +291,8 @@ export function createScene(host: HTMLElement, palette: Palette, initial: SceneS
     const { clientWidth: w, clientHeight: h } = host;
     if (!w || !h) return;
     renderer.setSize(w, h);
-    // Fit the rail's isometric width, or its height in a wide box.
-    const half = Math.max(8.4, (4.6 * w) / h);
+    // Fit the board's isometric width, or its height in a wide box.
+    const half = Math.max(9.1, (5.2 * w) / h);
     camera.left = -half;
     camera.right = half;
     camera.top = (half * h) / w;
@@ -271,7 +304,6 @@ export function createScene(host: HTMLElement, palette: Palette, initial: SceneS
       element.style.left = `${((p.x + 1) / 2) * w}px`;
       element.style.top = `${((1 - p.y) / 2) * h + 8}px`;
     }
-    for (const material of materials) material.resolution.set(w, h);
     draw(performance.now());
     wake();
   }
@@ -286,12 +318,6 @@ export function createScene(host: HTMLElement, palette: Palette, initial: SceneS
   resize();
 
   return {
-    /** Match the fills to the colour now behind the drawing. */
-    tint(color: string) {
-      fill.color.set(color);
-      draw(performance.now());
-      wake();
-    },
     set(next: SceneState) {
       const changed = "story" in next && !("story" in state && state.story === next.story);
       state = next;
@@ -303,6 +329,12 @@ export function createScene(host: HTMLElement, palette: Palette, initial: SceneS
       cancelAnimationFrame(raf);
       sizes.disconnect();
       onscreen.disconnect();
+      scene.traverse((o) => {
+        if (o instanceof THREE.Mesh) o.geometry.dispose();
+      });
+      for (const m of [ink, accent, paper, sand, deck, kraft, wood, leaf, open, shade.material]) m.dispose();
+      for (const g of [body, band, label]) g.dispose();
+      sun.shadow.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
       renderer.domElement.remove();

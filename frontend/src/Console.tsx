@@ -20,6 +20,7 @@ import {
   type Session,
 } from "./chain.js";
 import { countdown, explain, explorer, formatQuantity, formatUnit, lookalikeOf, parseQuantity, short } from "./lib.js";
+import { Logo } from "./Logo.js";
 import { Rail } from "./Rail.js";
 import type { Parcel } from "./scene.js";
 
@@ -124,7 +125,10 @@ export function Console() {
   return (
     <div className="console">
       <header className="bar">
-        <a className="brand" href="/">Undo Send</a>
+        <a className="brand" href="/">
+          <Logo />
+          Undo Send
+        </a>
         <span className="net">Preprod</span>
         <div className="wallets">
           {session ? (

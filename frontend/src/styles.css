@@ -7,8 +7,6 @@
   --ink-2: #5c5145;
   --accent: #c2410c;
   --rule: #ded6c6;
-  --field-claim: #e3ead4;
-  --field-cancel: #f1e4c4;
   --field-return: #f6dccb;
   --sans: "Schibsted Grotesk Variable", system-ui, sans-serif;
   --mono: "DM Mono", ui-monospace, monospace;
@@ -52,7 +50,10 @@ code { overflow-wrap: anywhere; }
 
 .bar { box-sizing: border-box; min-height: var(--bar); display: flex; align-items: center; gap: 24px; flex-wrap: wrap; padding: 12px 32px; border-bottom: 1px solid var(--rule); background: var(--paper); }
 footer.bar { border-top: 1px solid var(--rule); border-bottom: 0; justify-content: space-between; font-size: 0.875rem; }
-.brand { font-weight: 700; font-size: 1.125rem; text-decoration: none; }
+.brand { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; font-weight: 700; font-size: 1.25rem; letter-spacing: -0.02em; text-decoration: none; }
+.brand:hover { color: var(--ink); }
+.signed { display: inline-flex; align-items: center; gap: 8px; }
+.splash { min-height: 100svh; display: grid; place-content: center; }
 .bar nav { display: flex; gap: 24px; margin-inline: auto; }
 .bar nav a { text-decoration: none; }
 .cta, .button { display: inline-flex; align-items: center; min-height: 44px; padding: 0 20px; border: 1px solid var(--ink); border-radius: 4px; text-decoration: none; font-weight: 500; }
@@ -62,12 +63,12 @@ footer.bar { border-top: 1px solid var(--rule); border-bottom: 0; justify-conten
 
 /* The story: words scroll on the left, the drawing stays on the right. */
 .story { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
-.stage { grid-column: 2; grid-row: 1; align-self: start; position: sticky; top: var(--bar); height: calc(100svh - var(--bar)); display: flex; flex-direction: column; border-left: 1px solid var(--rule); }
+.stage { background: var(--paper); grid-column: 2; grid-row: 1; align-self: start; position: sticky; top: var(--bar); height: calc(100svh - var(--bar)); display: flex; flex-direction: column; border-left: 1px solid var(--rule); }
 .acts { grid-column: 1; grid-row: 1; }
 .rail { position: relative; width: 100%; flex: 1; min-height: 0; }
 .rail canvas { position: absolute; inset: 0; }
 .rail-fallback { padding: 32px; }
-.rail .caption { position: absolute; transform: translateX(-50%); white-space: nowrap; font: 0.8125rem var(--mono); color: var(--ink-2); }
+.rail .caption { position: absolute; transform: translateX(-50%); white-space: nowrap; font: 0.8125rem var(--mono); color: var(--ink); background: var(--paper); border: 1px solid var(--rule); border-radius: 99px; padding: 2px 10px; }
 .act { min-height: calc(100svh - var(--bar)); box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; gap: 20px; padding: 48px 32px; border-bottom: 1px solid var(--rule); scroll-margin-top: var(--bar); }
 .act p { max-width: 44ch; font-size: 1.125rem; }
 .act .fact { font: 0.875rem var(--mono); }

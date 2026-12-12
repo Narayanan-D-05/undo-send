@@ -2,20 +2,13 @@ import { Padlock, Relay, Terminal } from "@lucasmarkes/hairline/react";
 import { useEffect, useState } from "react";
 
 import { explorer } from "./lib.js";
+import { Logo } from "./Logo.js";
 import { Rail } from "./Rail.js";
 import type { Story } from "./scene.js";
 
 type Params = Awaited<ReturnType<(typeof import("./chain.js"))["client"]["settings"]["fetch"]>>["params"];
 
 const REPO = "https://github.com/Narayanan-D-05/undo-send";
-const TINT: Record<Story, string> = {
-  hold: "--paper",
-  poison: "--paper",
-  claim: "--field-claim",
-  cancel: "--field-cancel",
-  return: "--field-return",
-};
-
 // Real Preprod transactions from the product instance: docs/preprod-runs.md.
 const PROOF: [string, string][] = [
   ["Send", "7c50096fc4848ec497872ec5d6c60ff23bcf673d2057a59bf2969171aed90757"],
@@ -57,7 +50,10 @@ export function Landing() {
   return (
     <div className="landing">
       <header className="bar">
-        <a className="brand" href="/">Undo Send</a>
+        <a className="brand" href="/">
+          <Logo />
+          Undo Send
+        </a>
         <nav>
           <a href="#how">How it works</a>
           <a href="#builders">For builders</a>
@@ -66,11 +62,10 @@ export function Landing() {
         <a className="cta" href="/app">Open the app</a>
       </header>
 
-      <div className="story" style={{ background: `var(${TINT[story]})` }}>
-        <div className="stage" style={{ background: `var(${TINT[story]})` }}>
+      <div className="story">
+        <div className="stage">
           <Rail
             state={{ story }}
-            tint={TINT[story]}
             label="A parcel travels from sender to recipient and stops at a gate until it is claimed, cancelled or returned."
           />
         </div>
@@ -150,7 +145,7 @@ await client.send(wallet, { to, assets });`}</pre>
       </section>
 
       <footer className="bar">
-        <span>Unaudited, Preprod only. Exchange deposit addresses cannot claim.</span>
+        <span className="signed"><Logo size={24} /> Unaudited, Preprod only. Exchange deposit addresses cannot claim.</span>
         <a href={REPO}>Source on GitHub</a>
       </footer>
     </div>
