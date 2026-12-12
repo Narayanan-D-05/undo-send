@@ -95,3 +95,18 @@ Script address `addr_test1wpfxq0f580cjzhpqgnd6yf9nh6lgcm7as487gsn5g59p7ggafll4y`
 - recipient claims after unpause: [52c8995ca6bf354c31bc237cf5b7dee1fd8dae482355f085b41c32c82000ffb1](https://preprod.cardanoscan.io/transaction/52c8995ca6bf354c31bc237cf5b7dee1fd8dae482355f085b41c32c82000ffb1)
 - sender revokes trust: [992959c7c530425477d05c31912c73872f0958e04cdfac6b62bb72b2ca63815a](https://preprod.cardanoscan.io/transaction/992959c7c530425477d05c31912c73872f0958e04cdfac6b62bb72b2ca63815a)
 - the poisoner's UTxOs are unchanged after every rejected attack
+
+## Driven through the web app
+
+Signed by a test CIP-30 wallet injected into the browser, not by a wallet
+extension. The app also showed the node refusing an early claim, which leaves no
+transaction.
+
+- send 5 ADA to an address nobody holds a key for: [f5758f22d61d3b307c0d47264e08ea9b831ac158ff34d8f60c9f2f2bb12cbab1](https://preprod.cardanoscan.io/transaction/f5758f22d61d3b307c0d47264e08ea9b831ac158ff34d8f60c9f2f2bb12cbab1)
+- claim from the inbox: [17331a31bca66682cf2242356ae5751e688cd68489e8cdab8aef6693bc5f997c](https://preprod.cardanoscan.io/transaction/17331a31bca66682cf2242356ae5751e688cd68489e8cdab8aef6693bc5f997c)
+- cancel from the outbox: [5e2a2649dc55d221b664af563d06ff2da12672632abebf47f19287be7c30e638](https://preprod.cardanoscan.io/transaction/5e2a2649dc55d221b664af563d06ff2da12672632abebf47f19287be7c30e638)
+- revoke a trusted recipient: [ba3ed83b4424e5ac211e0abc0481a22b9ff2fa91e6eb7c3a98206eda1a62d8d5](https://preprod.cardanoscan.io/transaction/ba3ed83b4424e5ac211e0abc0481a22b9ff2fa91e6eb7c3a98206eda1a62d8d5)
+- first of two sends to one recipient (production build): [04f7dd66812a8c667cc0a29b69ed0d1343130cc218174c3b7fc4cc39f233f8aa](https://preprod.cardanoscan.io/transaction/04f7dd66812a8c667cc0a29b69ed0d1343130cc218174c3b7fc4cc39f233f8aa)
+- second of the two: [e6318702bebc53a954ea87fa7106966dc6bdab2d2823293cb4957708ddc43b97](https://preprod.cardanoscan.io/transaction/e6318702bebc53a954ea87fa7106966dc6bdab2d2823293cb4957708ddc43b97)
+- "Claim all", first transaction: [af1ce6b88e6bf30b3d38dc30058221b9d4b35fdc3c6052720e5261ea82780ff4](https://preprod.cardanoscan.io/transaction/af1ce6b88e6bf30b3d38dc30058221b9d4b35fdc3c6052720e5261ea82780ff4)
+- "Claim all", second transaction: [f46b25cbcafeea06581a366ae5ad5138a0e79ad09a279f6f86da4572ba377250](https://preprod.cardanoscan.io/transaction/f46b25cbcafeea06581a366ae5ad5138a0e79ad09a279f6f86da4572ba377250)

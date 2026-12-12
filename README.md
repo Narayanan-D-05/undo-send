@@ -41,6 +41,8 @@ listed in [docs/preprod-runs.md](docs/preprod-runs.md).
 A landing page and, at `/app`, the app itself: send, outbox, inbox and trusted
 recipients, with your payments drawn on the rail as they wait. It talks to the
 deployed Preprod instance through any CIP-30 wallet set to Preprod.
+`just frontend` builds the contracts first, so it needs the tools listed under
+[Build and test](#build-and-test).
 
 ```bash
 cp frontend/.env.example frontend/.env.local
