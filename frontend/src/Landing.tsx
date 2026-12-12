@@ -167,14 +167,16 @@ export function Landing() {
           <article>
             <Terminal />
             <h3>A few SDK calls</h3>
-            <pre>{`const client = new UndoSend({ provider, network: "preprod", deployment });
+            <pre>{`const client = new UndoSend({
+  provider, deployment,
+  network: "preprod" });
 
-await client.send(wallet, { to, assets });
-await client.claim(pending, recipientWallet);
-await client.cancel(pending, wallet);
+await client.send(wallet, req);
+await client.claim(s, payee);
+await client.cancel(s, wallet);
 
-$ just keeper   # return expired payments
-$ just notify   # post events to a webhook`}</pre>
+$ just keeper  # refunds
+$ just notify  # webhooks`}</pre>
           </article>
           <article>
             <Padlock />
