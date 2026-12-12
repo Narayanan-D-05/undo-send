@@ -408,7 +408,10 @@ describeIf(`Undo Send on ${devnet ? "a devnet" : "Preprod"}`, () => {
       "recipient",
     );
     await waitForTx(provider, sweep, address.recipient);
-    expect(await provider.fetchAddressUTxOs(agent.address)).toEqual([]);
+    // The indexer's address listing can trail the confirmed tx.
+    await expect
+      .poll(() => utxoRefs(agent.address), { timeout: 180_000, interval: 5_000 })
+      .toEqual([]);
   });
 
   it("trusted recipient: instant claim", async () => {
