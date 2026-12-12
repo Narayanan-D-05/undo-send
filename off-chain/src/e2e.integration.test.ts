@@ -119,8 +119,9 @@ describeIf(`Undo Send on ${devnet ? "a devnet" : "Preprod"}`, () => {
     console.log(line);
   };
 
+  // A devnet transaction is on no explorer, so it gets no link.
   const record = (step: string, txHash: string) =>
-    log(`- ${step}: [${txHash}](https://preprod.cardanoscan.io/transaction/${txHash})`);
+    log(`- ${step}: ${devnet ? txHash : `[${txHash}](https://preprod.cardanoscan.io/transaction/${txHash})`}`);
 
   /** Wait for a submitted tx, then record it. */
   async function confirmed(step: string, txHash: string, by: Role): Promise<string> {
