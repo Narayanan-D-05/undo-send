@@ -385,7 +385,8 @@ function SendForm({ session, params, outbox, busy, run, prefill }: {
         <Banner
           status="warning"
           title="This looks like an address you have paid, but it is a different one"
-          description={<span className="mono">You paid {short(imitates)}. This one is {short(to)}.</span>}
+          // In full: a poisoned address copies exactly the characters a shortened one shows.
+          description={<span className="mono compare"><span>You paid {imitates}</span><span>This one is {to}</span></span>}
         />
       )}
       {imitates && (

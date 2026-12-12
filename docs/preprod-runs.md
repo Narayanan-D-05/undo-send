@@ -110,3 +110,5 @@ transaction.
 - second of the two: [e6318702bebc53a954ea87fa7106966dc6bdab2d2823293cb4957708ddc43b97](https://preprod.cardanoscan.io/transaction/e6318702bebc53a954ea87fa7106966dc6bdab2d2823293cb4957708ddc43b97)
 - "Claim all", first transaction: [af1ce6b88e6bf30b3d38dc30058221b9d4b35fdc3c6052720e5261ea82780ff4](https://preprod.cardanoscan.io/transaction/af1ce6b88e6bf30b3d38dc30058221b9d4b35fdc3c6052720e5261ea82780ff4)
 - "Claim all", second transaction: [f46b25cbcafeea06581a366ae5ad5138a0e79ad09a279f6f86da4572ba377250](https://preprod.cardanoscan.io/transaction/f46b25cbcafeea06581a366ae5ad5138a0e79ad09a279f6f86da4572ba377250)
+- send made to take app screenshots: [8708fbb95599c503411f25fdf4e4becea61811f5ca726fb6b476ed100546d724](https://preprod.cardanoscan.io/transaction/8708fbb95599c503411f25fdf4e4becea61811f5ca726fb6b476ed100546d724)
+- cancel of that send: [8a2b579de94898db6fb2af33257c81af4a9ba258184dd8b2d3a54fb8f547b917](https://preprod.cardanoscan.io/transaction/8a2b579de94898db6fb2af33257c81af4a9ba258184dd8b2d3a54fb8f547b917)
