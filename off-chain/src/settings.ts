@@ -36,10 +36,23 @@ import {
 // Changing them takes two transactions: `propose`, then `apply` once
 // `applyDelay` ms have passed.
 
+/**
+ * ADA locked with the settings. A proposal keeps the same value while its datum
+ * holds both the current and the next params, so the launch must cover that.
+ */
+const SETTINGS_LOVELACE = 5_000_000n;
+
 /** How long a propose transaction stays valid; apply waits for it to end. */
 export const PROPOSE_TTL_MS = 180_000;
 
 export type Provider = IFetcher & ISubmitter;
+
+/**
+ * How far behind the latest block a validity window starts. The node that takes
+ * a submission can lag the one that reported the block, and refuses a window
+ * that has not begun for it.
+ */
+export const CLOCK_SLACK_MS = 60_000;
 
 /** The chain's "now": the latest block's time (POSIX ms). */
 export async function chainTime(fetcher: IFetcher): Promise<number> {
@@ -128,6 +141,7 @@ export async function launchSettings(
     seedUtxo: toMeshUtxo(seed),
     datum: { current: settingsData(input.params), next: null, nextApply: null },
     applyAuth: { kind: "key", hash: authKeyHash },
+    minUtxoLovelace: SETTINGS_LOVELACE,
     networkId: networkConfig(input.network).networkId === 1 ? 1 : 0,
   });
   return { built: await builder.build(parts, { payer: input.wallet }), deployment };
@@ -151,11 +165,12 @@ export class ProtocolSettings {
   }
 
   async fetch(): Promise<SettingsState & { utxo: UTxO }> {
-    const utxos = await this.input.provider.fetchAddressUTxOs(
-      this.ref.address,
-      this.ref.policyId + this.ref.tokenName,
+    // Filtered here: an indexer's by-asset query can lag its address listing.
+    const unit = this.ref.policyId + this.ref.tokenName;
+    const utxos = await this.input.provider.fetchAddressUTxOs(this.ref.address);
+    const utxo = utxos.find(
+      (u) => u.output.plutusData !== undefined && u.output.amount.some((a) => a.unit === unit),
     );
-    const utxo = utxos.find((u) => u.output.plutusData !== undefined);
     if (!utxo) throw new Error(`Settings UTxO not found at ${this.ref.address}`);
     return { utxo, ...decodeSettings(utxo.output.plutusData!, this.networkId) };
   }
@@ -169,7 +184,7 @@ export class ProtocolSettings {
   }
 
   async propose(wallet: TxWallet, params: UndoParams) {
-    const validFrom = await chainTime(this.input.provider);
+    const validFrom = (await chainTime(this.input.provider)) - CLOCK_SLACK_MS;
     const state = await this.fetch();
     const timing = {
       validFrom,
@@ -189,8 +204,9 @@ export class ProtocolSettings {
   }
 
   async apply(wallet: TxWallet): Promise<BuiltTx> {
-    const validFrom = await chainTime(this.input.provider);
+    const tip = await chainTime(this.input.provider);
     const state = await this.fetch();
+    const validFrom = Math.max(tip - CLOCK_SLACK_MS, state.pending?.applyAfter ?? 0);
     const parts = applyParts({
       script: this.ref.script,
       settingsUtxo: state.utxo,

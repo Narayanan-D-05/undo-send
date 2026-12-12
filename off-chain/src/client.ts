@@ -35,6 +35,7 @@ import {
 } from "./data.js";
 import {
   chainTime,
+  CLOCK_SLACK_MS,
   type Provider,
   ProtocolSettings,
   type SettingsDeployment,
@@ -187,10 +188,23 @@ export class UndoSend {
     return this.input.unchecked ? { data, exUnits: UNCHECKED_UNITS } : { data };
   }
 
-  private async submit(parts: any[], wallet: TxWallet): Promise<BuiltTx> {
+  /**
+   * Build, sign and submit. `retries` is only for settling a send: a second
+   * build spends the same script UTxO, so at most one of them can land.
+   */
+  private async submit(parts: any[], wallet: TxWallet, retries = 0): Promise<BuiltTx> {
     const built = await this.builder().build(parts, { payer: wallet });
     await built.sign();
-    await built.submit();
+    try {
+      await built.submit();
+    } catch (err) {
+      const reason = rootReason(err);
+      if (retries > 0 && /OutsideValidityInterval|BadInputsUTxO/.test(reason)) {
+        await new Promise((r) => setTimeout(r, 30_000));
+        return this.submit(parts, wallet, retries - 1);
+      }
+      throw new Error(`The transaction was refused: ${reason}`, { cause: err });
+    }
     return built;
   }
 
@@ -252,7 +266,10 @@ export class UndoSend {
 
   private async receiptUtxo(sender: string, recipient: string): Promise<UTxO | undefined> {
     const unit = this.receiptUnit(sender, recipient);
-    return (await this.provider.fetchAddressUTxOs(sender, unit))[0];
+    // Filtered here: an indexer's by-asset query can lag its address listing,
+    // and would point at a receipt that has since moved or been burned.
+    const utxos = await this.provider.fetchAddressUTxOs(sender);
+    return utxos.find((u) => u.output.amount.some((a) => a.unit === unit));
   }
 
   async isTrusted(sender: string, recipient: string): Promise<boolean> {
@@ -303,7 +320,9 @@ export class UndoSend {
       if (recipient.kind === "script" && !request.allowScriptRecipient) {
         throw new Error("The recipient is a script address: set allowScriptRecipient");
       }
-      const trusted = request.trusted ?? (await this.isTrusted(sender, request.to));
+      // Looked up once, so the choice and the check cannot disagree.
+      const receipt = await this.isTrusted(sender, request.to);
+      const trusted = request.trusted ?? receipt;
       const expiresInMs = request.expiresInMs ?? WEEK_MS;
       const delayMs = request.delayMs ?? (trusted ? 0 : params.minUntrustedDelayMs);
       const value = toValue(request.assets);
@@ -322,7 +341,7 @@ export class UndoSend {
           );
         }
         if (delayMs >= expiresInMs) throw new Error("The send would expire before it opens");
-        if (trusted && !(await this.isTrusted(sender, request.to))) {
+        if (trusted && !receipt) {
           throw new Error("No trust receipt for this recipient");
         }
         if ((value.lovelace ?? 0n) < MIN_SEND_LOVELACE) {
@@ -409,14 +428,18 @@ export class UndoSend {
   ): Promise<string> {
     const { keyHash } = await this.who(wallet);
     const settings = await this.settings.fetch();
-    const from = await chainTime(this.provider);
+    const tip = await chainTime(this.provider);
     if (!this.input.unchecked) {
       if (settings.params.pauseNewClaims) throw new Error("Claims are paused");
-      if (from <= send.claimOpensAt) {
+      if (tip <= send.claimOpensAt) {
         throw new Error(`Claim opens at ${new Date(send.claimOpensAt).toISOString()}`);
       }
-      if (from >= send.expiresAt) throw new Error("The send has expired");
+      if (tip >= send.expiresAt) throw new Error("The send has expired");
     }
+    // Inside the window, start in the past but never before it opens. Outside
+    // it (only reachable unchecked), start now so that the script is what fails.
+    const open = tip > send.claimOpensAt && tip < send.expiresAt;
+    const from = open ? Math.max(send.claimOpensAt + 1000, tip - CLOCK_SLACK_MS) : tip;
 
     const fee = claimFee(send.assets, settings.params);
     const parts: any[] = [
@@ -425,7 +448,7 @@ export class UndoSend {
       guard.pubKey({ keyHash }),
       validity({
         from,
-        until: from < send.expiresAt ? Math.min(send.expiresAt, from + VALIDITY_MS) : from + VALIDITY_MS,
+        until: open ? Math.min(send.expiresAt, tip + VALIDITY_MS) : tip + VALIDITY_MS,
       }),
       this.payee(send, send.recipientAddress, subtract(send.assets, fee)),
     ];
@@ -461,7 +484,7 @@ export class UndoSend {
     }
     parts.push(this.settle(receipts));
 
-    return (await this.submit(parts, wallet)).txHash;
+    return (await this.submit(parts, wallet, 1)).txHash;
   }
 
   /** The sender takes the funds back, at any time, even while paused. */
@@ -476,6 +499,7 @@ export class UndoSend {
           this.settle(),
         ],
         wallet,
+        1,
       )
     ).txHash;
   }
@@ -496,17 +520,19 @@ export class UndoSend {
     options: { tip?: bigint } = {},
   ): Promise<string> {
     const settings = await this.settings.fetch();
-    const from = await chainTime(this.provider);
-    if (!this.input.unchecked && from <= send.expiresAt) {
+    const now = await chainTime(this.provider);
+    if (!this.input.unchecked && now <= send.expiresAt) {
       throw new Error(`Refund opens after ${new Date(send.expiresAt).toISOString()}`);
     }
+    const from =
+      now > send.expiresAt ? Math.max(send.expiresAt + 1000, now - CLOCK_SLACK_MS) : now;
     const tip = options.tip ?? this.keeperTip(send, settings.params);
     return (
       await this.submit(
         [
           this.spendPart(send, (ix) => mConStr2([ix])),
           referenceInput({ utxo: settings.utxo }),
-          validity({ from, until: from + VALIDITY_MS }),
+          validity({ from, until: now + VALIDITY_MS }),
           this.payee(
             send,
             send.senderAddress,
@@ -515,9 +541,17 @@ export class UndoSend {
           this.settle(),
         ],
         payer,
+        1,
       )
     ).txHash;
   }
+}
+
+/** The message at the bottom of an error's cause chain: the node's own. */
+function rootReason(err: unknown): string {
+  let root = err as { cause?: unknown; message?: string };
+  while (root?.cause) root = root.cause as typeof root;
+  return String(root?.message ?? JSON.stringify(root)).slice(0, 800);
 }
 
 const u32 = (n: number) => n.toString(16).padStart(8, "0");

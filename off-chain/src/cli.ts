@@ -18,7 +18,7 @@ import {
   waitForTx,
   waitUntil,
 } from "./node.js";
-import { launchSettings } from "./settings.js";
+import { launchSettings, settingsRefFor } from "./settings.js";
 
 // The wallet is chosen with WALLET=sender|recipient|poisoner|keeper|treasury
 // (each command has a sensible default).
@@ -36,7 +36,9 @@ const USAGE = `commands:
   trusted <recipientAddress> | revoke <recipientAddress>`;
 
 const provider = createProvider();
-const confirm = (txHash: string) => waitForTx(provider, txHash);
+/** Also wait for the signer's address, so the next command sees fresh UTxOs. */
+const confirm = async (txHash: string, wallet: MeshWallet) =>
+  waitForTx(provider, txHash, await wallet.getChangeAddress());
 
 function walletFor(fallback: Role): Promise<MeshWallet> {
   const role = (process.env.WALLET ?? fallback) as Role;
@@ -44,10 +46,10 @@ function walletFor(fallback: Role): Promise<MeshWallet> {
   return createWallet(role, provider);
 }
 
-async function sign(built: BuiltTx): Promise<string> {
+async function sign(built: BuiltTx, wallet: MeshWallet): Promise<string> {
   await built.sign();
   await built.submit();
-  await confirm(built.txHash);
+  await confirm(built.txHash, wallet);
   return built.txHash;
 }
 
@@ -111,7 +113,9 @@ async function settingsInit(): Promise<void> {
     network: NETWORK,
     params: initialParams(await treasury.getChangeAddress()),
   });
-  report("Settings launched", await sign(built));
+  const txHash = await sign(built, wallet);
+  await waitForTx(provider, txHash, settingsRefFor(deployment, 0).address);
+  report("Settings launched", txHash);
   saveDeployment(deployment);
 }
 
@@ -128,13 +132,17 @@ async function setPaused(paused: boolean): Promise<void> {
       ...state.params,
       pauseNewClaims: paused,
     });
-    report("Proposed", await sign(proposal.built));
+    const proposed = await sign(proposal.built, wallet);
+    await waitForTx(provider, proposed, client.settings.ref.address);
+    report("Proposed", proposed);
     console.log("Waiting for the proposal window to close (about 3 minutes)...");
     await waitUntil(provider, proposal.applyAfter);
   } else {
     await waitUntil(provider, state.pending.applyAfter);
   }
-  report("Applied", await sign(await client.settings.apply(wallet)));
+  const applied = await sign(await client.settings.apply(wallet), wallet);
+  await waitForTx(provider, applied, client.settings.ref.address);
+  report("Applied", applied);
 }
 
 async function main(): Promise<void> {
@@ -157,7 +165,8 @@ async function main(): Promise<void> {
     case "send-token": {
       const token = command === "send-token";
       const rest = args.slice(token ? 3 : 2);
-      const { txHash } = await createClient(provider).send(await walletFor("sender"), {
+      const wallet = await walletFor("sender");
+      const { txHash } = await createClient(provider).send(wallet, {
         to: required(args[0]),
         assets: [
           {
@@ -168,7 +177,7 @@ async function main(): Promise<void> {
         delayMs: number(rest[0], "delayMs"),
         expiresInMs: number(rest[1], "expiresMs"),
       });
-      await confirm(txHash);
+      await confirm(txHash, wallet);
       return report(`Sent (${txHash}#0)`, txHash);
     }
     case "batch": {
@@ -182,11 +191,9 @@ async function main(): Promise<void> {
             assets: [{ unit: "lovelace", quantity: BigInt(required(lovelace)) }],
           };
         });
-      const { txHash } = await createClient(provider).batchSend(
-        await walletFor("sender"),
-        requests,
-      );
-      await confirm(txHash);
+      const wallet = await walletFor("sender");
+      const { txHash } = await createClient(provider).batchSend(wallet, requests);
+      await confirm(txHash, wallet);
       return report(`Sent ${requests.length} payments`, txHash);
     }
     case "inbox":
@@ -203,15 +210,16 @@ async function main(): Promise<void> {
       const client = createClient(provider);
       const send = await find(client, required(args[0]));
       const role = ({ claim: "recipient", cancel: "sender", refund: "keeper" } as const)[command];
-      const txHash = await client[command](send, await walletFor(role));
-      await confirm(txHash);
+      const wallet = await walletFor(role);
+      const txHash = await client[command](send, wallet);
+      await confirm(txHash, wallet);
       return report(command, txHash);
     }
     case "keeper": {
       const client = createClient(provider);
       const wallet = await walletFor("keeper");
       for (;;) {
-        await keeperPass(client, provider, wallet, confirm).catch((err) =>
+        await keeperPass(client, provider, wallet, (tx) => confirm(tx, wallet)).catch((err) =>
           console.error(err instanceof Error ? err.message : err),
         );
         if (args.includes("--once")) return;
@@ -226,8 +234,9 @@ async function main(): Promise<void> {
     }
     case "revoke": {
       const client = createClient(provider);
-      const txHash = await client.revokeTrust(await walletFor("sender"), required(args[0]));
-      await confirm(txHash);
+      const wallet = await walletFor("sender");
+      const txHash = await client.revokeTrust(wallet, required(args[0]));
+      await confirm(txHash, wallet);
       return report("Revoked", txHash);
     }
     default:

@@ -28,7 +28,7 @@ import {
   waitForTx,
   waitUntil,
 } from "./node.js";
-import { chainTime, launchSettings } from "./settings.js";
+import { chainTime, launchSettings, settingsRefFor } from "./settings.js";
 
 // End to end on the public Preprod testnet: every step is a real transaction.
 // Attacks are built without local evaluation and submitted, so the rejection
@@ -64,6 +64,33 @@ const TEST_PARAMS: Omit<UndoParams, "treasury"> = {
 const SCRIPT_REJECTION =
   /PlutusFailure|ScriptWitnessNotValidating|ValidationTagMismatch|FailedUnexpectedly|ScriptFailure/;
 
+/** An error with its whole cause chain: the node's reason is often nested. */
+function describeError(err: unknown): string {
+  const parts: string[] = [];
+  const seen = new Set<unknown>();
+  for (let e: unknown = err; e && !seen.has(e); e = (e as { cause?: unknown }).cause) {
+    seen.add(e);
+    if (typeof e !== "object") {
+      parts.push(String(e));
+      break;
+    }
+    const own = Object.fromEntries(
+      Object.getOwnPropertyNames(e)
+        .filter((key) => key !== "stack" && key !== "cause")
+        .map((key) => [key, (e as Record<string, unknown>)[key]]),
+    );
+    parts.push(JSON.stringify(own, (_, v) => (typeof v === "bigint" ? `${v}` : v)));
+  }
+  return parts.join(" <- ");
+}
+
+/** The UTxOs of an address, read past any cache. */
+async function utxoRefs(address: string): Promise<string[]> {
+  return (await createProvider().fetchAddressUTxOs(address))
+    .map((u) => `${u.input.txHash}#${u.input.outputIndex}`)
+    .sort();
+}
+
 const describeIf = configured ? describe : describe.skip;
 
 describeIf("Undo Send on Preprod", () => {
@@ -72,6 +99,7 @@ describeIf("Undo Send on Preprod", () => {
   const address = {} as Record<Role, string>;
   let client: UndoSend;
   let token: string;
+  let poisonerBefore: string[];
 
   const log = (line: string) => {
     appendFileSync(REPORT, `${line}\n`);
@@ -94,6 +122,12 @@ describeIf("Undo Send on Preprod", () => {
     return confirmed(step, built.txHash, by);
   }
 
+  /** As `sign`, for a change to Settings: wait for its address to show it too. */
+  async function signSettings(step: string, built: BuiltTx): Promise<void> {
+    const txHash = await sign(step, built, "keeper");
+    await waitForTx(provider, txHash, client.settings.ref.address);
+  }
+
   async function rejected(attack: string, attempt: () => Promise<unknown>) {
     let failure: string | undefined;
     try {
@@ -101,11 +135,12 @@ describeIf("Undo Send on Preprod", () => {
       failure = undefined;
       log(`- UNEXPECTEDLY ACCEPTED ${attack}: ${JSON.stringify(result)}`);
     } catch (err) {
-      const extra = JSON.stringify(err, (_, v) => (typeof v === "bigint" ? `${v}` : v));
-      failure = `${err instanceof Error ? err.message : String(err)} ${extra}`;
+      failure = describeError(err);
     }
     expect(failure, `${attack}: the node accepted it`).toBeDefined();
     expect(failure, attack).toMatch(SCRIPT_REJECTION);
+    // Running out of the declared units would look like a refusal but is not.
+    expect(failure, attack).not.toMatch(/overspent|out of budget|ExUnitsTooBig|budget.{0,20}exceeded/i);
     log(`- rejected by the node: ${attack} (${failure!.match(SCRIPT_REJECTION)![0]})`);
   }
 
@@ -163,12 +198,12 @@ describeIf("Undo Send on Preprod", () => {
         ...state.params,
         pauseNewClaims: paused,
       });
-      await sign(`propose paused=${paused}`, proposal.built, "keeper");
+      await signSettings(`propose paused=${paused}`, proposal.built);
       await waitUntil(provider, proposal.applyAfter);
     } else {
       await waitUntil(provider, state.pending.applyAfter);
     }
-    await sign(`apply paused=${paused}`, await client.settings.apply(wallets.keeper), "keeper");
+    await signSettings(`apply paused=${paused}`, await client.settings.apply(wallets.keeper));
     expect((await client.settings.fetch()).params.pauseNewClaims).toBe(paused);
   }
 
@@ -207,12 +242,12 @@ describeIf("Undo Send on Preprod", () => {
         network: NETWORK,
         params: { ...TEST_PARAMS, treasury: address.treasury },
       });
-      await sign("launch test Settings", launch.built, "keeper");
+      const txHash = await sign("launch test Settings", launch.built, "keeper");
+      await waitForTx(provider, txHash, settingsRefFor(launch.deployment, 0).address);
       deployment = launch.deployment;
       saveDeployment(deployment, DEPLOYMENT);
     }
     client = new UndoSend({ provider, network: NETWORK, deployment });
-    await waitForTx(provider, deployment.seedUtxo.txHash);
     await setPaused(false);
 
     // Trust left over from an earlier run would skip the first-time delay.
@@ -222,6 +257,8 @@ describeIf("Undo Send on Preprod", () => {
         await confirmed(`reset: revoke trust in ${role}`, txHash, "sender");
       }
     }
+    // The poisoner only ever attacks, so these must survive the run untouched.
+    poisonerBefore = await utxoRefs(address.poisoner);
     log(`\nScript address \`${client.address}\`, policy id \`${client.policyId}\`\n`);
   });
 
@@ -402,6 +439,11 @@ describeIf("Undo Send on Preprod", () => {
     const txHash = await client.revokeTrust(wallets.sender, address.recipient);
     await confirmed("sender revokes trust", txHash, "sender");
     expect(await client.isTrusted(address.sender, address.recipient)).toBe(false);
-    expect(await chainTime(provider)).toBeGreaterThan(0);
+  });
+
+  it("rejected attacks cost the attacker nothing: no collateral was taken", async () => {
+    await waitUntil(provider, (await chainTime(provider)) + 60_000);
+    expect(await utxoRefs(address.poisoner)).toEqual(poisonerBefore);
+    log("- the poisoner's UTxOs are unchanged after every rejected attack");
   });
 });
