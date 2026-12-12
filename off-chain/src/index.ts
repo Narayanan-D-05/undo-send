@@ -1,11 +1,9 @@
-// Library entry point. Re-exports the framework-agnostic core so the package
-// can be imported from a backend or a frontend:
+// Library entry point, framework-agnostic (usable from a backend or a browser):
 //
-//   import { GiftCardContract, ProtocolSettings } from "undo-send-off-chain";
+//   import { UndoSend } from "@undo-send/sdk";
 //
-// Node-only helpers (reading the blueprint from disk, building a wallet from
-// environment variables, persisting the Settings deployment) live behind the
-// "undo-send-off-chain/node" subpath so they never reach a browser
-// bundle.
-export * from "./contract.js";
+// Node-only helpers (environment, wallets from a mnemonic, deployment files)
+// live behind the "@undo-send/sdk/node" subpath.
+export * from "./client.js";
+export * from "./data.js";
 export * from "./settings.js";

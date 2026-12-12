@@ -1,7 +1,7 @@
 {
-  "name": "undo-send-off-chain",
+  "name": "@undo-send/sdk",
   "version": "0.0.0",
-  "description": "Off-chain GiftCard + contracts-library Settings bindings for undo-send — importable as a library",
+  "description": "Undo Send: payments that can be claimed, cancelled or auto-returned",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -31,12 +31,15 @@
     "prestart": "npm run bundle-blueprint",
     "start": "tsx src/cli.ts",
     "pretest": "npm run bundle-blueprint",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --exclude '**/*.integration.test.ts'",
+    "pree2e": "npm run bundle-blueprint",
+    "e2e": "vitest run e2e.integration --disableConsoleIntercept --bail=1 --testTimeout=1800000 --hookTimeout=1800000"
   },
   "dependencies": {
     "@contracts-library/meshjs": "0.2.0",
     "@meshsdk/core": "2.0.1",
-    "dotenv": "^16.4.0"
+    "dotenv": "^16.4.0",
+    "blakejs": "^1.2.1"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

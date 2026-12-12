@@ -1,0 +1,407 @@
+import { appendFileSync, writeFileSync } from "node:fs";
+
+import {
+  type BuiltTx,
+  ForgeScript,
+  guard,
+  type MeshWallet,
+  mint,
+  output,
+  resolveScriptHash,
+  stringToHex,
+  TxBuilder,
+} from "@meshsdk/core";
+import { beforeAll, describe, expect, it } from "vitest";
+
+import { claimFee, type PendingSend, type SendRequest, UndoSend } from "./client.js";
+import { paymentCredential, type UndoParams } from "./data.js";
+import { keeperPass } from "./keeper.js";
+import {
+  createProvider,
+  createWallet,
+  loadDeployment,
+  loadEnv,
+  NETWORK,
+  type Role,
+  ROLES,
+  saveDeployment,
+  waitForTx,
+  waitUntil,
+} from "./node.js";
+import { chainTime, launchSettings } from "./settings.js";
+
+// End to end on the public Preprod testnet: every step is a real transaction.
+// Attacks are built without local evaluation and submitted, so the rejection
+// asserted here is the Preprod node's own.
+//
+// The Settings instance used here has short time floors (see TEST_PARAMS) so a
+// run takes minutes; the validator is the same as for a production instance.
+
+loadEnv();
+const configured = (process.env.BLOCKFROST_PROJECT_ID ?? "").trim() !== "";
+
+const DEPLOYMENT = "deployment.e2e.json";
+const REPORT = "e2e-report.md";
+const ADA = 1_000_000n;
+const DELAY = 60_000;
+const LONG_DELAY = 600_000;
+const HOUR = 3_600_000;
+const SHORT_EXPIRY = 180_000;
+/** A valid address whose key nobody holds, standing in for a mistyped one. */
+const KEYLESS = "addr_test1vqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqd9tg5t";
+
+const TEST_PARAMS: Omit<UndoParams, "treasury"> = {
+  pauseNewClaims: false,
+  minUntrustedDelayMs: DELAY,
+  maxExpiryMs: 30 * 24 * HOUR,
+  minExpiryMs: 120_000,
+  feeBps: 100,
+  feeMinLovelace: 0,
+  keeperTipLovelace: 200_000,
+};
+
+/** How a node words a transaction whose script did not approve it. */
+const SCRIPT_REJECTION =
+  /PlutusFailure|ScriptWitnessNotValidating|ValidationTagMismatch|FailedUnexpectedly|ScriptFailure/;
+
+const describeIf = configured ? describe : describe.skip;
+
+describeIf("Undo Send on Preprod", () => {
+  const provider = configured ? createProvider() : (undefined as never);
+  const wallets = {} as Record<Role, MeshWallet>;
+  const address = {} as Record<Role, string>;
+  let client: UndoSend;
+  let token: string;
+
+  const log = (line: string) => {
+    appendFileSync(REPORT, `${line}\n`);
+    console.log(line);
+  };
+
+  const record = (step: string, txHash: string) =>
+    log(`- ${step}: [${txHash}](https://preprod.cardanoscan.io/transaction/${txHash})`);
+
+  /** Wait for a submitted tx, then record it. */
+  async function confirmed(step: string, txHash: string, by: Role): Promise<string> {
+    await waitForTx(provider, txHash, address[by]);
+    record(step, txHash);
+    return txHash;
+  }
+
+  async function sign(step: string, built: BuiltTx, by: Role): Promise<string> {
+    await built.sign();
+    await built.submit();
+    return confirmed(step, built.txHash, by);
+  }
+
+  async function rejected(attack: string, attempt: () => Promise<unknown>) {
+    let failure: string | undefined;
+    try {
+      const result = await attempt();
+      failure = undefined;
+      log(`- UNEXPECTEDLY ACCEPTED ${attack}: ${JSON.stringify(result)}`);
+    } catch (err) {
+      const extra = JSON.stringify(err, (_, v) => (typeof v === "bigint" ? `${v}` : v));
+      failure = `${err instanceof Error ? err.message : String(err)} ${extra}`;
+    }
+    expect(failure, `${attack}: the node accepted it`).toBeDefined();
+    expect(failure, attack).toMatch(SCRIPT_REJECTION);
+    log(`- rejected by the node: ${attack} (${failure!.match(SCRIPT_REJECTION)![0]})`);
+  }
+
+  /** Send, wait for it to be indexed, and return the pending sends created. */
+  async function sendAll(
+    step: string,
+    requests: SendRequest[],
+    by: Role = "sender",
+    via: UndoSend = client,
+  ): Promise<PendingSend[]> {
+    const { txHash, sendIds } = await via.batchSend(wallets[by], requests);
+    await confirmed(step, txHash, by);
+    await waitForTx(provider, txHash, client.address);
+    const pending = await client.pending();
+    return sendIds.map((id) => {
+      const send = pending.find((s) => s.sendId === id && s.utxo.input.txHash === txHash);
+      expect(send, "the send is listed with its tag").toBeDefined();
+      return send!;
+    });
+  }
+
+  const sendOne = async (
+    step: string,
+    request: SendRequest,
+    by: Role = "sender",
+    via: UndoSend = client,
+  ) => (await sendAll(step, [request], by, via))[0]!;
+
+  const ada = (quantity: bigint) => [{ unit: "lovelace", quantity: quantity * ADA }];
+
+  /** Quantity of `unit` paid to `to` by a transaction. */
+  async function paidBy(txHash: string, to: string, unit = "lovelace"): Promise<bigint> {
+    const outputs = await provider.fetchUTxOs(txHash);
+    return outputs
+      .filter((u) => u.output.address === to)
+      .flatMap((u) => u.output.amount)
+      .filter((a) => a.unit === unit)
+      .reduce((sum, a) => sum + BigInt(a.quantity), 0n);
+  }
+
+  async function balance(of: string): Promise<bigint> {
+    return (await provider.fetchAddressUTxOs(of))
+      .flatMap((u) => u.output.amount)
+      .filter((a) => a.unit === "lovelace")
+      .reduce((sum, a) => sum + BigInt(a.quantity), 0n);
+  }
+
+  const builder = () => new TxBuilder({ network: NETWORK, provider });
+
+  async function setPaused(paused: boolean): Promise<void> {
+    const state = await client.settings.fetch();
+    if (state.params.pauseNewClaims === paused && !state.pending) return;
+    if (!state.pending) {
+      const proposal = await client.settings.propose(wallets.keeper, {
+        ...state.params,
+        pauseNewClaims: paused,
+      });
+      await sign(`propose paused=${paused}`, proposal.built, "keeper");
+      await waitUntil(provider, proposal.applyAfter);
+    } else {
+      await waitUntil(provider, state.pending.applyAfter);
+    }
+    await sign(`apply paused=${paused}`, await client.settings.apply(wallets.keeper), "keeper");
+    expect((await client.settings.fetch()).params.pauseNewClaims).toBe(paused);
+  }
+
+  beforeAll(async () => {
+    writeFileSync(REPORT, `# Preprod end-to-end run, ${new Date().toISOString()}\n\n`);
+    for (const role of ROLES) {
+      wallets[role] = await createWallet(role, provider);
+      address[role] = await wallets[role].getChangeAddress();
+    }
+
+    // Top the other wallets up from the faucet-funded sender.
+    const needy: Role[] = [];
+    for (const role of ["recipient", "poisoner", "keeper"] as const) {
+      if ((await balance(address[role])) < 60n * ADA) needy.push(role);
+    }
+    const funds = await balance(address.sender);
+    expect(funds, `fund the sender at the faucet: ${address.sender}`).toBeGreaterThan(1_000n * ADA);
+    if (needy.length > 0) {
+      const built = await builder().build(
+        needy.flatMap((role) => [
+          output({ address: address[role], value: { lovelace: 100n * ADA } }),
+          output({ address: address[role], value: { lovelace: 10n * ADA } }),
+        ]),
+        { payer: wallets.sender },
+      );
+      await sign("fund test wallets", built, "sender");
+      for (const role of needy) await waitForTx(provider, built.txHash, address[role]);
+    }
+
+    // A Settings instance for testing, reused between runs.
+    let deployment = loadDeployment(DEPLOYMENT);
+    if (!deployment) {
+      const launch = await launchSettings({
+        provider,
+        wallet: wallets.keeper,
+        network: NETWORK,
+        params: { ...TEST_PARAMS, treasury: address.treasury },
+      });
+      await sign("launch test Settings", launch.built, "keeper");
+      deployment = launch.deployment;
+      saveDeployment(deployment, DEPLOYMENT);
+    }
+    client = new UndoSend({ provider, network: NETWORK, deployment });
+    await waitForTx(provider, deployment.seedUtxo.txHash);
+    await setPaused(false);
+
+    // Trust left over from an earlier run would skip the first-time delay.
+    for (const role of ["recipient", "poisoner"] as const) {
+      if (await client.isTrusted(address.sender, address[role])) {
+        const txHash = await client.revokeTrust(wallets.sender, address[role]);
+        await confirmed(`reset: revoke trust in ${role}`, txHash, "sender");
+      }
+    }
+    log(`\nScript address \`${client.address}\`, policy id \`${client.policyId}\`\n`);
+  });
+
+  it("first-time send: claimed after the delay, fee paid, receipt returned", async () => {
+    const send = await sendOne("send 150 ADA to a first-time recipient", {
+      to: address.recipient,
+      assets: ada(150n),
+      delayMs: DELAY,
+      expiresInMs: HOUR,
+      memo: "invoice 42",
+    });
+    expect(send.trusted).toBe(false);
+    expect((await client.listInbox(address.recipient)).map((s) => s.ref)).toContain(send.ref);
+    expect((await client.listOutbox(address.sender)).map((s) => s.ref)).toContain(send.ref);
+
+    await waitUntil(provider, send.claimOpensAt);
+    const claim = await confirmed(
+      "recipient claims",
+      await client.claim(send, wallets.recipient),
+      "recipient",
+    );
+    expect(await paidBy(claim, address.recipient, "lovelace")).toBeGreaterThanOrEqual(
+      148_500_000n,
+    );
+    expect(await paidBy(claim, address.treasury)).toBe(1_500_000n);
+    await waitForTx(provider, claim, address.sender);
+    expect(await client.isTrusted(address.sender, address.recipient)).toBe(true);
+  });
+
+  it("trusted recipient: instant claim", async () => {
+    const send = await sendOne("send 20 ADA to a trusted recipient", {
+      to: address.recipient,
+      assets: ada(20n),
+      expiresInMs: HOUR,
+    });
+    expect(send.trusted).toBe(true);
+    await confirmed(
+      "trusted recipient claims at once",
+      await client.claim(send, wallets.recipient),
+      "recipient",
+    );
+  });
+
+  it("poisoned address: nobody can claim early, the sender cancels", async () => {
+    const send = await sendOne("send 100 ADA to a look-alike address", {
+      to: address.poisoner,
+      assets: ada(100n),
+      delayMs: LONG_DELAY,
+      expiresInMs: HOUR,
+    });
+    const attack = client.unsafe();
+    await rejected("poisoner claims before the window opens", () =>
+      attack.claim(send, wallets.poisoner),
+    );
+    await rejected("someone else claims the send", () => attack.claim(send, wallets.recipient));
+    await rejected("recipient cancels the sender's send", () =>
+      attack.cancel(send, wallets.recipient),
+    );
+    // Control: the same unchecked path is accepted for the one who may act, so
+    // the rejections above are the validator's, not a badly built transaction.
+    const cancel = await confirmed(
+      "sender cancels and gets 100 ADA back",
+      await attack.cancel(send, wallets.sender),
+      "sender",
+    );
+    expect(await paidBy(cancel, address.sender)).toBeGreaterThanOrEqual(100n * ADA);
+  });
+
+  it("forged trust: nobody can name another as the sender of a send", async () => {
+    await rejected("poisoner creates a send in the victim's name", () =>
+      client.unsafe().send(wallets.poisoner, {
+        to: address.poisoner,
+        assets: ada(5n),
+        delayMs: 0,
+        expiresInMs: HOUR,
+        forgedSender: address.sender,
+      }),
+    );
+  });
+
+  it("lying about trust: the claim needs the sender's receipt", async () => {
+    const send = await sendOne(
+      "send marked trusted without a receipt",
+      { to: address.poisoner, assets: ada(10n), trusted: true, expiresInMs: HOUR },
+      "sender",
+      client.unsafe(),
+    );
+    await rejected("claim of a falsely trusted send", () =>
+      client.unsafe().claim(send, wallets.poisoner),
+    );
+    await confirmed("sender cancels it", await client.cancel(send, wallets.sender), "sender");
+  });
+
+  it("native token: claimed with the fee taken in the token", async () => {
+    const script = ForgeScript.withOneSignature(address.sender);
+    token = resolveScriptHash(script) + stringToHex("tUSDM");
+    const minted = await builder().build(
+      [
+        guard.pubKey({ keyHash: paymentCredential(address.sender).hash }),
+        mint.native({ script, assets: { [stringToHex("tUSDM")]: 10_000n } }),
+        output({ address: address.sender, value: { [token]: 10_000n } }),
+      ],
+      { payer: wallets.sender },
+    );
+    await sign("mint a test token", minted, "sender");
+
+    const send = await sendOne("send 10,000 tUSDM", {
+      to: address.recipient,
+      assets: [{ unit: token, quantity: 10_000n }],
+      expiresInMs: HOUR,
+    });
+    const claim = await confirmed(
+      "recipient claims the token",
+      await client.claim(send, wallets.recipient),
+      "recipient",
+    );
+    const { params } = await client.settings.fetch();
+    expect(claimFee(send.assets, params)).toEqual([{ unit: token, quantity: 100n }]);
+    expect(await paidBy(claim, address.recipient, token)).toBe(9_900n);
+    expect(await paidBy(claim, address.treasury, token)).toBe(100n);
+  });
+
+  it("wrong or dead address: the keeper returns the funds after expiry", async () => {
+    const [typo, lapsed] = (await sendAll("batch: a typo address and an unclaimed payment", [
+      { to: KEYLESS, assets: ada(50n), delayMs: DELAY, expiresInMs: SHORT_EXPIRY },
+      { to: address.poisoner, assets: ada(30n), delayMs: DELAY, expiresInMs: SHORT_EXPIRY },
+    ])) as [PendingSend, PendingSend];
+    const attack = client.unsafe();
+    await rejected("refund before expiry", () => attack.refund(typo, wallets.keeper));
+
+    await waitUntil(provider, Math.max(typo.expiresAt, lapsed.expiresAt));
+    await rejected("claim after expiry", () => attack.claim(lapsed, wallets.poisoner));
+    await rejected("keeper keeps more than the allowed tip", () =>
+      attack.refund(typo, wallets.keeper, { tip: 5n * ADA }),
+    );
+
+    const refunded = await keeperPass(
+      client,
+      provider,
+      wallets.keeper,
+      async (txHash) => {
+        await confirmed("keeper refunds an expired send", txHash, "keeper");
+        await waitForTx(provider, txHash, address.sender);
+      },
+      (ref) => ref === typo.ref || ref === lapsed.ref,
+    );
+    expect(refunded).toHaveLength(2);
+    for (const { ref, txHash } of refunded) {
+      const locked = ref === typo.ref ? 50n * ADA : 30n * ADA;
+      expect(await paidBy(txHash, address.sender)).toBe(locked - 200_000n);
+    }
+  });
+
+  it("pause: blocks claims, never cancel", async () => {
+    const [open, window] = (await sendAll("batch: two payments before a pause", [
+      { to: address.recipient, assets: ada(15n), expiresInMs: HOUR },
+      { to: address.poisoner, assets: ada(15n), delayMs: LONG_DELAY, expiresInMs: HOUR },
+    ])) as [PendingSend, PendingSend];
+    await setPaused(true);
+    try {
+      await rejected("claim while paused", () => client.unsafe().claim(open, wallets.recipient));
+      await confirmed(
+        "sender cancels while paused",
+        await client.cancel(window, wallets.sender),
+        "sender",
+      );
+    } finally {
+      await setPaused(false);
+    }
+    await confirmed(
+      "recipient claims after unpause",
+      await client.claim(open, wallets.recipient),
+      "recipient",
+    );
+  });
+
+  it("revoking trust restores the first-time delay", async () => {
+    const txHash = await client.revokeTrust(wallets.sender, address.recipient);
+    await confirmed("sender revokes trust", txHash, "sender");
+    expect(await client.isTrusted(address.sender, address.recipient)).toBe(false);
+    expect(await chainTime(provider)).toBeGreaterThan(0);
+  });
+});

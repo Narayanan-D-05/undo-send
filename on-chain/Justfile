@@ -1,12 +1,8 @@
 # On-chain component (Aiken + contracts-library, beta)
 # Part of undo-send
 #
-# The Settings validator the gift card reads is not built here: it ships
-# precompiled in @contracts-library/meshjs. Deploy and update it from the
-# off-chain component (from the project root):
-#   just -f off-chain/Justfile settings-init
-#   just -f off-chain/Justfile pause
-#   just -f off-chain/Justfile unpause
+# The Settings validator the script reads ships precompiled in
+# @contracts-library/meshjs; drive it from the off-chain component.
 
 build:
     @aiken build

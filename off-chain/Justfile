@@ -1,5 +1,5 @@
-# Off-chain component (MeshJS + contracts-library, beta) — GiftCard gated by
-# the Settings protocol's pause flag
+# Off-chain component (MeshJS + contracts-library, beta) — the undo-send SDK,
+# keeper and CLI
 # Part of undo-send
 #
 # @meshsdk/core is pinned exactly in package.json, within the Mesh 2 peer
@@ -30,31 +30,47 @@ test: _install
 dev: _install
     npm run start
 
-# Launch the Settings instance (pause_protocol = false), owned by your wallet's
-# key, and save it to settings.json. Gift cards are bound to it. <delay> is the
-# minimum ms between proposing a change and applying it.
-settings-init delay="0": _install
-    npx tsx src/cli.ts settings-init {{delay}}
+# Launch the Settings instance (keeper wallet is its admin).
+settings-init: _install
+    npm run --silent start -- settings-init
 
-# Pause the protocol: propose pause_protocol = true, then apply it.
 pause: _install
-    npx tsx src/cli.ts pause
+    npm run --silent start -- pause
 
-# Unpause the protocol: propose pause_protocol = false, then apply it.
 unpause: _install
-    npx tsx src/cli.ts unpause
+    npm run --silent start -- unpause
 
-# Create a gift card: mint a token and lock <lovelace> at the script address.
-# Submits to the local devnet if one is running (INDEXER_URL in ../.env), else
-# to Demeter (needs DEMETER_API_KEY). Needs MNEMONIC either way — see
-# .env.example.
-create token lovelace: _install
-    npx tsx src/cli.ts create {{token}} {{lovelace}}
+send addr lovelace delayMs="" expiresMs="": _install
+    npm run --silent start -- send {{addr}} {{lovelace}} {{delayMs}} {{expiresMs}}
 
-# Redeem the gift card produced by the create transaction <txhash>. Fails while
-# the protocol is paused.
-redeem txhash: _install
-    npx tsx src/cli.ts redeem {{txhash}}
+send-token addr unit qty delayMs="" expiresMs="": _install
+    npm run --silent start -- send-token {{addr}} {{unit}} {{qty}} {{delayMs}} {{expiresMs}}
+
+batch file: _install
+    npm run --silent start -- batch {{file}}
+
+inbox: _install
+    npm run --silent start -- inbox
+
+outbox: _install
+    npm run --silent start -- outbox
+
+claim ref: _install
+    npm run --silent start -- claim '{{ref}}'
+
+cancel ref: _install
+    npm run --silent start -- cancel '{{ref}}'
+
+refund ref: _install
+    npm run --silent start -- refund '{{ref}}'
+
+# Return every expired send to its sender, every 30 seconds.
+keeper: _install
+    npm run --silent start -- keeper
+
+# End-to-end scenarios with real Preprod transactions (needs .env.local).
+e2e: _install
+    npm run --silent e2e
 
 clean:
     @rm -rf node_modules dist

@@ -33,6 +33,24 @@ test-integration:
     @echo '{{BOLD + CYAN}}▶ devnet · integration test · Yaci DevKit{{NORMAL}}'
     @just -f devnet/Justfile test
 
+# --- Protocol ---
+settings-init:
+    @just -f off-chain/Justfile settings-init
+send addr lovelace delayMs="" expiresMs="":
+    @just -f off-chain/Justfile send {{addr}} {{lovelace}} {{delayMs}} {{expiresMs}}
+inbox:
+    @just -f off-chain/Justfile inbox
+outbox:
+    @just -f off-chain/Justfile outbox
+claim ref:
+    @just -f off-chain/Justfile claim '{{ref}}'
+cancel ref:
+    @just -f off-chain/Justfile cancel '{{ref}}'
+keeper:
+    @just -f off-chain/Justfile keeper
+e2e: build-on-chain
+    @just -f off-chain/Justfile e2e
+
 # --- Aggregate tasks ---
 build: build-on-chain build-off-chain
     @echo '{{BOLD + GREEN}}✓ Build complete{{NORMAL}}'
