@@ -65,7 +65,7 @@ npm install
 node scripts/gen-wallets.mjs        # writes .env.local with throwaway wallets
 # add BLOCKFROST_PROJECT_ID to .env.local (a Preprod project from blockfrost.io)
 # fund the SENDER address at the Cardano testnet faucet (Preprod)
-just e2e                            # every scenario, real transactions, ~25 min
+just e2e                            # every scenario, real transactions, ~35 min
 ```
 
 `just e2e` writes each transaction hash to `off-chain/e2e-report.md`. It uses
