@@ -134,6 +134,8 @@ await client.send(wallet, { to, assets: [{ unit: "lovelace", quantity: 10_000_00
 - **Script senders** are accepted by the validator but the SDK only sends from
   key wallets.
 - **Notifications are webhook only**; there is no browser push.
+- **`XMLHttpRequest is not defined`** from a command means a Blockfrost request
+  got no response: the Mesh provider hides the network error. Run it again.
 - The contracts-library packages are pre-release and unaudited, and so is this.
 
 ## Third-party code

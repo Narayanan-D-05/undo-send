@@ -220,18 +220,20 @@ describeIf(`Undo Send on ${devnet ? "a devnet" : "Preprod"}`, () => {
   }
 
   async function setPaused(paused: boolean): Promise<void> {
-    const state = await client.settings.fetch();
-    if (state.params.pauseNewClaims === paused && !state.pending) return;
-    if (!state.pending) {
-      const proposal = await client.settings.propose(wallets.keeper, {
-        ...state.params,
-        pauseNewClaims: paused,
-      });
-      await signSettings(`propose paused=${paused}`, proposal.built);
-      await waitUntil(provider, proposal.applyAfter);
-    } else {
+    let state = await client.settings.fetch();
+    // An interrupted run can leave a proposal behind: apply it first.
+    if (state.pending) {
       await waitUntil(provider, state.pending.applyAfter);
+      await signSettings("apply a leftover proposal", await client.settings.apply(wallets.keeper));
+      state = await client.settings.fetch();
     }
+    if (state.params.pauseNewClaims === paused) return;
+    const proposal = await client.settings.propose(wallets.keeper, {
+      ...state.params,
+      pauseNewClaims: paused,
+    });
+    await signSettings(`propose paused=${paused}`, proposal.built);
+    await waitUntil(provider, proposal.applyAfter);
     await signSettings(`apply paused=${paused}`, await client.settings.apply(wallets.keeper));
     expect((await client.settings.fetch()).params.pauseNewClaims).toBe(paused);
   }
