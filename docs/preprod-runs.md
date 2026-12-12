@@ -34,9 +34,11 @@ the key of, with the 1 hour minimum expiry. `just claim`, `cancel`, `batch` and
 `claim_open`, `expired` and `settled` for these two payments.
 
 An agent wallet (`agent_receiver`), address
-`addr_test1wpgexapmna4amkarfhzmhw6qtj04l0ptxmmzx52c3d8r0cq263vef`, already
-registered by an earlier end-to-end run:
+`addr_test1wpgexapmna4amkarfhzmhw6qtj04l0ptxmmzx52c3d8r0cq263vef`. An earlier
+end-to-end run registered it (the first line below); the other three were run by
+hand:
 
+- register the agent's account, by `just e2e`: [a1ce3f70f93836fa360c4b7a1250bf33204a564955436d0aed64fbf51ed38482](https://preprod.cardanoscan.io/transaction/a1ce3f70f93836fa360c4b7a1250bf33204a564955436d0aed64fbf51ed38482)
 - `just send <agent> 12000000 --script`: [a6e2c526d3f05c5c0c22da92ccc381d0e8302b79377fd54d0a0d5de58052fa66](https://preprod.cardanoscan.io/transaction/a6e2c526d3f05c5c0c22da92ccc381d0e8302b79377fd54d0a0d5de58052fa66)
 - `just agent-claim` after the 10 minute window opened: [df0fc05a4d015747a195e12c093c087c0acd4ea44bbebbf68a32675698df276b](https://preprod.cardanoscan.io/transaction/df0fc05a4d015747a195e12c093c087c0acd4ea44bbebbf68a32675698df276b)
 - `just agent-sweep`: [0436adec85b321084c636c5e65d00d5b104a3ab2e49d18c943c4713cf4fe61b6](https://preprod.cardanoscan.io/transaction/0436adec85b321084c636c5e65d00d5b104a3ab2e49d18c943c4713cf4fe61b6)

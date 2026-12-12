@@ -46,8 +46,8 @@ claim ref:
     @just -f off-chain/Justfile claim '{{ref}}'
 cancel ref:
     @just -f off-chain/Justfile cancel '{{ref}}'
-keeper:
-    @just -f off-chain/Justfile keeper
+keeper *args:
+    @just -f off-chain/Justfile keeper {{args}}
 e2e: build-on-chain
     @just -f off-chain/Justfile e2e
 send-token addr unit qty delayMs="" expiresMs="":
@@ -68,8 +68,8 @@ agent-claim ref:
     @just -f off-chain/Justfile agent-claim '{{ref}}'
 agent-sweep:
     @just -f off-chain/Justfile agent-sweep
-notify:
-    @just -f off-chain/Justfile notify
+notify *args:
+    @just -f off-chain/Justfile notify {{args}}
 
 # --- Aggregate tasks ---
 build: build-on-chain build-off-chain

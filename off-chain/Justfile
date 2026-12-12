@@ -68,8 +68,8 @@ refund ref: _install
     npm run --silent start -- refund '{{ref}}'
 
 # Return every expired send to its sender, every 30 seconds.
-keeper: _install
-    npm run --silent start -- keeper
+keeper *args: _install
+    npm run --silent start -- keeper {{args}}
 
 # End-to-end scenarios with real Preprod transactions (needs .env.local).
 e2e: _install
@@ -88,8 +88,8 @@ agent-sweep: _install
     npm run --silent start -- agent-sweep
 
 # POST events for pending sends to NOTIFY_WEBHOOK_URL.
-notify: _install
-    npm run --silent start -- notify
+notify *args: _install
+    npm run --silent start -- notify {{args}}
 
 clean:
     @rm -rf node_modules dist
