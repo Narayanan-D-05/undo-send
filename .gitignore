@@ -36,3 +36,8 @@ graphify-out/
 
 # Test Settings instance, launched by the first `just e2e` of each checkout
 off-chain/deployment.e2e.json
+
+# Notifier state and devnet run output
+off-chain/notify-state.json
+e2e-report.devnet.md
+.yaci-devnet.log

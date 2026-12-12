@@ -1,47 +1,54 @@
+import { execSync } from "node:child_process";
 import { appendFileSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 
 import {
   type BuiltTx,
   ForgeScript,
   guard,
-  type MeshWallet,
+  MeshWallet,
   mint,
+  type NetworkInput,
   output,
   resolveScriptHash,
   stringToHex,
   TxBuilder,
+  YaciProvider,
 } from "@meshsdk/core";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { type Agent, agentReceiver, registerAgent, sweepAgent } from "./agent.js";
 import { claimFee, type PendingSend, type SendRequest, UndoSend } from "./client.js";
 import { paymentCredential, type UndoParams } from "./data.js";
 import { keeperPass } from "./keeper.js";
 import {
   createProvider,
   createWallet,
+  isDevnet,
   loadDeployment,
-  loadEnv,
-  NETWORK,
+  resolveNetwork,
   type Role,
   ROLES,
   saveDeployment,
   waitForTx,
   waitUntil,
 } from "./node.js";
+import { notifyPass, type NotifyEvent, type NotifyState, webhook } from "./notify.js";
 import { chainTime, launchSettings, settingsRefFor } from "./settings.js";
 
-// End to end on the public Preprod testnet: every step is a real transaction.
-// Attacks are built without local evaluation and submitted, so the rejection
-// asserted here is the Preprod node's own.
+// End to end with real transactions: on the public Preprod testnet (`just e2e`)
+// or on a local Yaci devnet (`just test`). Attacks are built without local
+// evaluation and submitted, so the rejection asserted here is the node's own.
 //
 // The Settings instance used here has short time floors (see TEST_PARAMS) so a
 // run takes minutes; the validator is the same as for a production instance.
 
-loadEnv();
-const configured = (process.env.BLOCKFROST_PROJECT_ID ?? "").trim() !== "";
+const devnet = isDevnet();
+const configured = devnet || (process.env.BLOCKFROST_PROJECT_ID ?? "").trim() !== "";
 
 const DEPLOYMENT = "deployment.e2e.json";
-const REPORT = "e2e-report.md";
+const REPORT = devnet ? "e2e-report.devnet.md" : "e2e-report.md";
 const ADA = 1_000_000n;
 const DELAY = 60_000;
 const LONG_DELAY = 600_000;
@@ -93,13 +100,19 @@ async function utxoRefs(address: string): Promise<string[]> {
 
 const describeIf = configured ? describe : describe.skip;
 
-describeIf("Undo Send on Preprod", () => {
+describeIf(`Undo Send on ${devnet ? "a devnet" : "Preprod"}`, () => {
   const provider = configured ? createProvider() : (undefined as never);
   const wallets = {} as Record<Role, MeshWallet>;
   const address = {} as Record<Role, string>;
   let client: UndoSend;
   let token: string;
   let poisonerBefore: string[];
+  let network: NetworkInput;
+  let agent: Agent;
+  let hooks: Server;
+  let hookUrl: string;
+  const delivered: NotifyEvent[] = [];
+  let notified: NotifyState = {};
 
   const log = (line: string) => {
     appendFileSync(REPORT, `${line}\n`);
@@ -188,7 +201,23 @@ describeIf("Undo Send on Preprod", () => {
       .reduce((sum, a) => sum + BigInt(a.quantity), 0n);
   }
 
-  const builder = () => new TxBuilder({ network: NETWORK, provider });
+  const builder = () => new TxBuilder({ network, provider });
+
+  /** One notifier pass for the recipient; returns the event types for `ref`. */
+  async function announced(ref: string): Promise<string[]> {
+    const from = delivered.length;
+    notified = await notifyPass(
+      client,
+      provider,
+      notified,
+      webhook(hookUrl),
+      address.recipient,
+    );
+    return delivered
+      .slice(from)
+      .filter((e) => e.ref === ref)
+      .map((e) => e.type);
+  }
 
   async function setPaused(paused: boolean): Promise<void> {
     const state = await client.settings.fetch();
@@ -207,12 +236,57 @@ describeIf("Undo Send on Preprod", () => {
     expect((await client.settings.fetch()).params.pauseNewClaims).toBe(paused);
   }
 
+  afterAll(() => {
+    hooks?.close();
+  });
+
   beforeAll(async () => {
-    writeFileSync(REPORT, `# Preprod end-to-end run, ${new Date().toISOString()}\n\n`);
+    let commit = "unknown";
+    try {
+      commit = execSync("git rev-parse --short HEAD").toString().trim();
+    } catch {
+      // not a git checkout
+    }
+    writeFileSync(
+      REPORT,
+      `# ${devnet ? "Devnet" : "Preprod"} end-to-end run, ${new Date().toISOString()}, commit ${commit}\n\n`,
+    );
+    network = await resolveNetwork(provider);
     for (const role of ROLES) {
-      wallets[role] = await createWallet(role, provider);
+      if (devnet) {
+        // Throwaway wallets, funded by the devnet faucet: nothing to configure.
+        wallets[role] = new MeshWallet({
+          networkId: 0,
+          fetcher: provider as YaciProvider,
+          submitter: provider,
+          key: { type: "mnemonic", words: [MeshWallet.brew()].flat() as string[] },
+        });
+        await wallets[role].init();
+      } else {
+        wallets[role] = await createWallet(role, provider);
+      }
       address[role] = await wallets[role].getChangeAddress();
     }
+    if (devnet) {
+      for (const amount of ["10000", "10000", "10"]) {
+        await (provider as YaciProvider).addressTopup(address.sender, amount);
+      }
+      while ((await provider.fetchAddressUTxOs(address.sender)).length < 3) {
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+    }
+
+    // A local webhook receiver, so notifications are really delivered.
+    hooks = createServer((request, response) => {
+      let body = "";
+      request.on("data", (chunk) => (body += chunk));
+      request.on("end", () => {
+        delivered.push(JSON.parse(body) as NotifyEvent);
+        response.end();
+      });
+    });
+    await new Promise<void>((r) => hooks.listen(0, "127.0.0.1", r));
+    hookUrl = `http://127.0.0.1:${(hooks.address() as AddressInfo).port}/`;
 
     // Top the other wallets up from the faucet-funded sender.
     const needy: Role[] = [];
@@ -233,28 +307,34 @@ describeIf("Undo Send on Preprod", () => {
       for (const role of needy) await waitForTx(provider, built.txHash, address[role]);
     }
 
-    // A Settings instance for testing, reused between runs.
-    let deployment = loadDeployment(DEPLOYMENT);
+    // A Settings instance for testing, reused between Preprod runs. A devnet is
+    // a new chain every time.
+    let deployment = devnet ? null : loadDeployment(DEPLOYMENT);
     if (!deployment) {
       const launch = await launchSettings({
         provider,
         wallet: wallets.keeper,
-        network: NETWORK,
+        network,
         params: { ...TEST_PARAMS, treasury: address.treasury },
       });
       const txHash = await sign("launch test Settings", launch.built, "keeper");
       await waitForTx(provider, txHash, settingsRefFor(launch.deployment, 0).address);
       deployment = launch.deployment;
-      saveDeployment(deployment, DEPLOYMENT);
+      if (!devnet) saveDeployment(deployment, DEPLOYMENT);
     }
-    client = new UndoSend({ provider, network: NETWORK, deployment });
+    client = new UndoSend({ provider, network, deployment });
+    agent = agentReceiver(paymentCredential(address.recipient).hash);
     await setPaused(false);
 
     // Trust left over from an earlier run would skip the first-time delay.
-    for (const role of ["recipient", "poisoner"] as const) {
-      if (await client.isTrusted(address.sender, address[role])) {
-        const txHash = await client.revokeTrust(wallets.sender, address[role]);
-        await confirmed(`reset: revoke trust in ${role}`, txHash, "sender");
+    for (const [name, to] of [
+      ["recipient", address.recipient],
+      ["poisoner", address.poisoner],
+      ["agent", agent.address],
+    ] as const) {
+      if (await client.isTrusted(address.sender, to)) {
+        const txHash = await client.revokeTrust(wallets.sender, to);
+        await confirmed(`reset: revoke trust in ${name}`, txHash, "sender");
       }
     }
     // The poisoner only ever attacks, so these must survive the run untouched.
@@ -273,8 +353,10 @@ describeIf("Undo Send on Preprod", () => {
     expect(send.trusted).toBe(false);
     expect((await client.listInbox(address.recipient)).map((s) => s.ref)).toContain(send.ref);
     expect((await client.listOutbox(address.sender)).map((s) => s.ref)).toContain(send.ref);
+    expect(await announced(send.ref)).toEqual(["created"]);
 
     await waitUntil(provider, send.claimOpensAt);
+    expect(await announced(send.ref)).toEqual(["claim_open"]);
     const claim = await confirmed(
       "recipient claims",
       await client.claim(send, wallets.recipient),
@@ -286,6 +368,47 @@ describeIf("Undo Send on Preprod", () => {
     expect(await paidBy(claim, address.treasury)).toBe(1_500_000n);
     await waitForTx(provider, claim, address.sender);
     expect(await client.isTrusted(address.sender, address.recipient)).toBe(true);
+    // A claim leaves nothing at the script address: wait for the send to go.
+    while ((await client.pending()).some((s) => s.ref === send.ref)) {
+      await new Promise((r) => setTimeout(r, 5000));
+    }
+    expect(await announced(send.ref)).toEqual(["settled"]);
+    log("- webhook received created, claim_open and settled for that send");
+  });
+
+  it("agent wallet: a script recipient claims by withdrawing zero", async () => {
+    const registered = await registerAgent(
+      { provider, network, wallet: wallets.recipient },
+      agent,
+    );
+    if (registered) await confirmed("register the agent's account", registered, "recipient");
+
+    const send = await sendOne("send 40 ADA to an agent wallet", {
+      to: agent.address,
+      assets: ada(40n),
+      delayMs: DELAY,
+      expiresInMs: HOUR,
+      allowScriptRecipient: true,
+    });
+    await waitUntil(provider, send.claimOpensAt);
+    await rejected("claim for an agent without its script running", () =>
+      client.unsafe().claim(send, wallets.recipient),
+    );
+    const claim = await confirmed(
+      "agent claims by withdraw-0",
+      await client.claim(send, wallets.recipient, { authorizer: agent.authorizer }),
+      "recipient",
+    );
+    expect(await paidBy(claim, agent.address)).toBe(39_600_000n);
+    await waitForTx(provider, claim, agent.address);
+
+    const sweep = await confirmed(
+      "operator moves the funds out of the agent",
+      await sweepAgent({ provider, network, wallet: wallets.recipient }),
+      "recipient",
+    );
+    await waitForTx(provider, sweep, address.recipient);
+    expect(await provider.fetchAddressUTxOs(agent.address)).toEqual([]);
   });
 
   it("trusted recipient: instant claim", async () => {

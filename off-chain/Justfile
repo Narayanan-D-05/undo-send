@@ -23,8 +23,11 @@ _install:
 build: _install
     @npm run --silent build
 
+# Unit tests; with a devnet running (INDEXER_URL, set by `just test`) also the
+# end-to-end scenarios against it.
 test: _install
     @npm run --silent test
+    @if [ -n "${INDEXER_URL:-}" ]; then npm run e2e; fi
 
 # Status: the loaded blueprint, env readiness and the current Settings value.
 dev: _install
@@ -40,8 +43,8 @@ pause: _install
 unpause: _install
     npm run --silent start -- unpause
 
-send addr lovelace delayMs="" expiresMs="": _install
-    npm run --silent start -- send {{addr}} {{lovelace}} {{delayMs}} {{expiresMs}}
+send addr lovelace *rest: _install
+    npm run --silent start -- send {{addr}} {{lovelace}} {{rest}}
 
 send-token addr unit qty delayMs="" expiresMs="": _install
     npm run --silent start -- send-token {{addr}} {{unit}} {{qty}} {{delayMs}} {{expiresMs}}
@@ -70,7 +73,23 @@ keeper: _install
 
 # End-to-end scenarios with real Preprod transactions (needs .env.local).
 e2e: _install
-    npm run --silent e2e
+    INDEXER_URL= npm run --silent e2e
+
+agent: _install
+    npm run --silent start -- agent
+
+agent-register: _install
+    npm run --silent start -- agent-register
+
+agent-claim ref: _install
+    npm run --silent start -- agent-claim '{{ref}}'
+
+agent-sweep: _install
+    npm run --silent start -- agent-sweep
+
+# POST events for pending sends to NOTIFY_WEBHOOK_URL.
+notify: _install
+    npm run --silent start -- notify
 
 clean:
     @rm -rf node_modules dist

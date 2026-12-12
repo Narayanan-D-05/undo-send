@@ -31,19 +31,33 @@ listed in [docs/preprod-runs.md](docs/preprod-runs.md).
 |---|---|
 | `on-chain/validators/undo_send.ak` | the validator and its tests (Aiken, Plutus V3) |
 | `off-chain/src/client.ts` | the SDK: send, batch send, claim, cancel, refund, trust |
-| `off-chain/src/keeper.ts`, `cli.ts` | refund keeper and command line |
-| `off-chain/src/e2e.integration.test.ts` | scenarios with real Preprod transactions |
+| `off-chain/src/keeper.ts`, `notify.ts`, `cli.ts` | refund keeper, webhook notifications, command line |
+| `on-chain/validators/agent_receiver.ak`, `off-chain/src/agent.ts` | example agent wallet that receives sends |
+| `off-chain/src/e2e.integration.test.ts` | end-to-end scenarios, on a devnet or on Preprod |
 
 ## Build and test
 
-Needs Node 22+, Aiken 1.1.24 and `just`.
+Needs Node 22+, Aiken 1.1.24, `just` and, for the end-to-end run,
+[Yaci DevKit](https://devkit.yaci.xyz) (Linux x64 or macOS; on Windows use WSL):
+`npm install -g @bloxbean/yaci-devkit@0.12`.
 
 ```bash
 just build
-just test          # validator tests and SDK unit tests
+just test          # validator tests, SDK unit tests, end-to-end on a local chain
 ```
 
-## Run on Preprod
+`just test` starts a throwaway Yaci devnet, runs every end-to-end scenario on it
+with throwaway wallets, and tears it down. It needs no keys and no funds, so
+anyone can reproduce it. It takes about 25 minutes, mostly waiting out the
+pause proposals and expiry times.
+
+## Proof on Preprod
+
+The devnet is for reproducing. **The proof that this works on a public network
+is on Preprod**: [docs/preprod-runs.md](docs/preprod-runs.md) lists every
+transaction, each one checkable on Cardanoscan.
+
+## Run it on Preprod yourself
 
 ```bash
 cd off-chain
@@ -75,6 +89,31 @@ just keeper
 On the deployed instance, `pause` and `unpause` need its admin key; `send`,
 `inbox`, `claim` and `keeper` work for anyone.
 
+`just send-token`, `batch`, `refund`, `cancel`, `outbox` and, with the admin
+key, `pause` and `unpause` work the same way. Run `just` to list everything.
+
+## Agent wallets
+
+A recipient can be a script. It approves a claim by running, as a withdraw-0
+from its own account (contracts-library `authorization`). `agent_receiver` is
+the smallest example: its operator key decides.
+
+```bash
+export WALLET=recipient          # the agent's operator
+just agent                       # the agent's address
+just agent-register              # once: registers its account (2 ADA deposit)
+just send <agent address> <lovelace> --script   # from the sender: unset WALLET
+just agent-claim <txhash#ix>
+just agent-sweep                 # move claimed funds to the operator
+```
+
+## Notifications
+
+`just notify` watches pending sends and POSTs one JSON object per event
+(`created`, `claim_open`, `expired`, `settled`) to `NOTIFY_WEBHOOK_URL`, from
+which you can fan out to email, chat or push. Set `NOTIFY_ADDRESS` to limit it
+to one address. A failed delivery is retried on the next pass.
+
 ## SDK
 
 ```ts
@@ -92,8 +131,9 @@ await client.send(wallet, { to, assets: [{ unit: "lovelace", quantity: 10_000_00
 - **Trust means "claimed once before"**, not "is who you think". A sender can
   revoke it.
 - **The claimer pays the min-ADA of the trust receipt** sent to the sender.
-- **Script recipients** (withdraw-0) are supported by the validator and tested
-  in Aiken, but the SDK does not build their claim yet.
+- **Script senders** are accepted by the validator but the SDK only sends from
+  key wallets.
+- **Notifications are webhook only**; there is no browser push.
 - The contracts-library packages are pre-release and unaudited, and so is this.
 
 ## Third-party code

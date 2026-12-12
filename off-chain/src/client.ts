@@ -1,6 +1,7 @@
 import {
   applyParamsToScript,
   type BuiltTx,
+  type Data,
   deserializeDatum,
   guard,
   mConStr0,
@@ -20,6 +21,8 @@ import {
   type UTxO,
   validity,
 } from "@meshsdk/core";
+
+import { authorizationParts } from "@contracts-library/meshjs";
 
 import { bundledBlueprint } from "./blueprint.generated.js";
 import {
@@ -424,7 +427,11 @@ export class UndoSend {
   async claim(
     send: PendingSend,
     wallet: TxWallet,
-    options: { receipt?: boolean } = {},
+    options: {
+      receipt?: boolean;
+      /** For a script recipient: how to run the script that approves. */
+      authorizer?: { scriptCbor: string; redeemer?: Data };
+    } = {},
   ): Promise<string> {
     const { keyHash } = await this.who(wallet);
     const settings = await this.settings.fetch();
@@ -435,14 +442,25 @@ export class UndoSend {
         throw new Error(`Claim opens at ${new Date(send.claimOpensAt).toISOString()}`);
       }
       if (tip >= send.expiresAt) throw new Error("The send has expired");
+      if (!options.authorizer && paymentCredential(send.recipientAddress).kind === "script") {
+        throw new Error("A script recipient needs an authorizer to claim");
+      }
     }
     // Inside the window, start in the past but never before it opens. Outside
     // it (only reachable unchecked), start now so that the script is what fails.
     const open = tip > send.claimOpensAt && tip < send.expiresAt;
     const from = open ? Math.max(send.claimOpensAt + 1000, tip - CLOCK_SLACK_MS) : tip;
 
+    // A script recipient approves by running: a withdraw-0 from its account.
+    const approval = options.authorizer
+      ? authorizationParts(
+          { kind: "script", hash: paymentCredential(send.recipientAddress).hash },
+          options.authorizer,
+        )
+      : [];
     const fee = claimFee(send.assets, settings.params);
     const parts: any[] = [
+      ...approval,
       this.spendPart(send, (ix) => mConStr0([ix])),
       referenceInput({ utxo: settings.utxo }),
       guard.pubKey({ keyHash }),
@@ -548,7 +566,7 @@ export class UndoSend {
 }
 
 /** The message at the bottom of an error's cause chain: the node's own. */
-function rootReason(err: unknown): string {
+export function rootReason(err: unknown): string {
   let root = err as { cause?: unknown; message?: string };
   while (root?.cause) root = root.cause as typeof root;
   return String(root?.message ?? JSON.stringify(root)).slice(0, 800);

@@ -36,8 +36,8 @@ test-integration:
 # --- Protocol ---
 settings-init:
     @just -f off-chain/Justfile settings-init
-send addr lovelace delayMs="" expiresMs="":
-    @just -f off-chain/Justfile send {{addr}} {{lovelace}} {{delayMs}} {{expiresMs}}
+send addr lovelace *rest:
+    @just -f off-chain/Justfile send {{addr}} {{lovelace}} {{rest}}
 inbox:
     @just -f off-chain/Justfile inbox
 outbox:
@@ -50,6 +50,26 @@ keeper:
     @just -f off-chain/Justfile keeper
 e2e: build-on-chain
     @just -f off-chain/Justfile e2e
+send-token addr unit qty delayMs="" expiresMs="":
+    @just -f off-chain/Justfile send-token {{addr}} {{unit}} {{qty}} {{delayMs}} {{expiresMs}}
+batch file:
+    @just -f off-chain/Justfile batch '{{file}}'
+refund ref:
+    @just -f off-chain/Justfile refund '{{ref}}'
+pause:
+    @just -f off-chain/Justfile pause
+unpause:
+    @just -f off-chain/Justfile unpause
+agent:
+    @just -f off-chain/Justfile agent
+agent-register:
+    @just -f off-chain/Justfile agent-register
+agent-claim ref:
+    @just -f off-chain/Justfile agent-claim '{{ref}}'
+agent-sweep:
+    @just -f off-chain/Justfile agent-sweep
+notify:
+    @just -f off-chain/Justfile notify
 
 # --- Aggregate tasks ---
 build: build-on-chain build-off-chain

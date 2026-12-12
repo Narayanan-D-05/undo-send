@@ -1,7 +1,11 @@
 import { type Data, deserializeDatum, serializeData } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
-import { claimFee, UndoSend } from "./client.js";
+import { readFileSync } from "node:fs";
+
+import { agentReceiver } from "./agent.js";
+import { claimFee, type PendingSend, UndoSend } from "./client.js";
+import { diffSends } from "./notify.js";
 import {
   type Json,
   paymentCredential,
@@ -108,5 +112,49 @@ describe("script derivation", () => {
     expect(a.address.startsWith("addr_test1w")).toBe(true);
     expect(paymentCredential(a.address)).toEqual({ kind: "script", hash: a.policyId });
     expect(client(1).policyId).not.toBe(a.policyId);
+  });
+});
+
+describe("deployed instance", () => {
+  it("still derives the address published in the README", () => {
+    const deployment = JSON.parse(readFileSync("deployment.preprod.json", "utf-8"));
+    const client = new UndoSend({ provider: undefined as never, network: "preprod", deployment });
+    expect(client.address).toBe(
+      "addr_test1wzdmy453xsczxf6kxdwlx26ss7p3jjnnuqtz3shlhv5ww6srpvgt9",
+    );
+  });
+});
+
+describe("agent wallet", () => {
+  it("is a different script per operator", () => {
+    const a = agentReceiver("aa".repeat(28));
+    expect(a.address.startsWith("addr_test1w")).toBe(true);
+    expect(a.rewardAddress.startsWith("stake_test1")).toBe(true);
+    expect(agentReceiver("bb".repeat(28)).hash).not.toBe(a.hash);
+  });
+});
+
+describe("diffSends", () => {
+  const send = {
+    ...datum,
+    ref: "aa#0",
+    assets: [{ unit: "lovelace", quantity: 5_000_000n }],
+  } as unknown as PendingSend;
+  const types = (r: ReturnType<typeof diffSends>) => r.events.map((e) => e.type);
+
+  it("announces each stage once, then the settlement", () => {
+    const created = diffSends({}, [send], datum.claimOpensAt - 1);
+    expect(types(created)).toEqual(["created"]);
+    const open = diffSends(created.state, [send], datum.claimOpensAt + 1);
+    expect(types(open)).toEqual(["claim_open"]);
+    expect(types(diffSends(open.state, [send], datum.claimOpensAt + 2))).toEqual([]);
+    const expired = diffSends(open.state, [send], datum.expiresAt);
+    expect(types(expired)).toEqual(["expired"]);
+    expect(types(diffSends(expired.state, [], datum.expiresAt + 1))).toEqual(["settled"]);
+  });
+
+  it("ignores sends that do not involve the watched address", () => {
+    expect(types(diffSends({}, [send], 0, OTHER))).toEqual([]);
+    expect(types(diffSends({}, [send], 0, BASE))).toEqual(["created"]);
   });
 });

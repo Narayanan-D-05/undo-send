@@ -1,9 +1,10 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 import type { BuiltTx, MeshWallet } from "@meshsdk/core";
 
+import { agentReceiver, registerAgent, sweepAgent } from "./agent.js";
 import type { PendingSend, UndoSend } from "./client.js";
-import type { UndoParams } from "./data.js";
+import { paymentCredential, type UndoParams } from "./data.js";
 import { keeperPass } from "./keeper.js";
 import {
   createClient,
@@ -11,13 +12,14 @@ import {
   createWallet,
   DEPLOYMENT_FILE,
   loadDeployment,
-  NETWORK,
+  resolveNetwork,
   type Role,
   ROLES,
   saveDeployment,
   waitForTx,
   waitUntil,
 } from "./node.js";
+import { type NotifyState, notifyPass, webhook } from "./notify.js";
 import { launchSettings, settingsRefFor } from "./settings.js";
 
 // The wallet is chosen with WALLET=sender|recipient|poisoner|keeper|treasury
@@ -27,13 +29,20 @@ const USAGE = `commands:
   status
   settings-init                          launch the Settings instance (keeper is admin)
   pause | unpause
-  send <address> <lovelace> [delayMs] [expiresMs]
+  send <address> <lovelace> [delayMs] [expiresMs]     add --script for a script address
   send-token <address> <unit> <qty> [delayMs] [expiresMs]
   batch <file.csv>                       lines of address,lovelace
   inbox | outbox
   claim | cancel | refund <txhash#ix>
   keeper [--once]
-  trusted <recipientAddress> | revoke <recipientAddress>`;
+  trusted <recipientAddress> | revoke <recipientAddress>
+  agent | agent-register                 the example agent wallet of WALLET
+  agent-claim <txhash#ix> | agent-sweep
+  notify [--once]                        POST events to NOTIFY_WEBHOOK_URL
+
+DEPLOYMENT=<file> selects another Settings instance.`;
+
+const NOTIFY_STATE = "notify-state.json";
 
 const provider = createProvider();
 /** Also wait for the signer's address, so the next command sees fresh UTxOs. */
@@ -110,7 +119,7 @@ async function settingsInit(): Promise<void> {
   const { built, deployment } = await launchSettings({
     provider,
     wallet,
-    network: NETWORK,
+    network: await resolveNetwork(provider),
     params: initialParams(await treasury.getChangeAddress()),
   });
   const txHash = await sign(built, wallet);
@@ -120,7 +129,7 @@ async function settingsInit(): Promise<void> {
 }
 
 async function setPaused(paused: boolean): Promise<void> {
-  const client = createClient(provider);
+  const client = await createClient(provider);
   const wallet = await walletFor("keeper");
   const state = await client.settings.fetch();
   if (state.params.pauseNewClaims === paused && !state.pending) {
@@ -145,12 +154,22 @@ async function setPaused(paused: boolean): Promise<void> {
   report("Applied", applied);
 }
 
+/** The wallet and the example agent it operates. */
+async function agentOf(fallback: Role) {
+  const wallet = await walletFor(fallback);
+  const agent = agentReceiver(paymentCredential(await wallet.getChangeAddress()).hash);
+  const input = { provider, network: await resolveNetwork(provider), wallet };
+  return { wallet, agent, input };
+}
+
 async function main(): Promise<void> {
-  const [command, ...args] = process.argv.slice(2);
+  const argv = process.argv.slice(2);
+  const allowScriptRecipient = argv.includes("--script");
+  const [command, ...args] = argv.filter((a) => a !== "--script");
   switch (command) {
     case undefined:
     case "status": {
-      const client = createClient(provider);
+      const client = await createClient(provider);
       console.log(`script address ${client.address}\npolicy id      ${client.policyId}`);
       console.log((await client.settings.fetch()).params);
       return;
@@ -166,7 +185,7 @@ async function main(): Promise<void> {
       const token = command === "send-token";
       const rest = args.slice(token ? 3 : 2);
       const wallet = await walletFor("sender");
-      const { txHash } = await createClient(provider).send(wallet, {
+      const { txHash } = await (await createClient(provider)).send(wallet, {
         to: required(args[0]),
         assets: [
           {
@@ -174,6 +193,7 @@ async function main(): Promise<void> {
             quantity: BigInt(required(args[token ? 2 : 1])),
           },
         ],
+        allowScriptRecipient,
         delayMs: number(rest[0], "delayMs"),
         expiresInMs: number(rest[1], "expiresMs"),
       });
@@ -192,13 +212,13 @@ async function main(): Promise<void> {
           };
         });
       const wallet = await walletFor("sender");
-      const { txHash } = await createClient(provider).batchSend(wallet, requests);
+      const { txHash } = await (await createClient(provider)).batchSend(wallet, requests);
       await confirm(txHash, wallet);
       return report(`Sent ${requests.length} payments`, txHash);
     }
     case "inbox":
     case "outbox": {
-      const client = createClient(provider);
+      const client = await createClient(provider);
       const inbox = command === "inbox";
       const wallet = await walletFor(inbox ? "recipient" : "sender");
       const address = await wallet.getChangeAddress();
@@ -207,7 +227,7 @@ async function main(): Promise<void> {
     case "claim":
     case "cancel":
     case "refund": {
-      const client = createClient(provider);
+      const client = await createClient(provider);
       const send = await find(client, required(args[0]));
       const role = ({ claim: "recipient", cancel: "sender", refund: "keeper" } as const)[command];
       const wallet = await walletFor(role);
@@ -216,7 +236,7 @@ async function main(): Promise<void> {
       return report(command, txHash);
     }
     case "keeper": {
-      const client = createClient(provider);
+      const client = await createClient(provider);
       const wallet = await walletFor("keeper");
       for (;;) {
         await keeperPass(client, provider, wallet, (tx) => confirm(tx, wallet)).catch((err) =>
@@ -227,17 +247,70 @@ async function main(): Promise<void> {
       }
     }
     case "trusted": {
-      const client = createClient(provider);
+      const client = await createClient(provider);
       const sender = await (await walletFor("sender")).getChangeAddress();
       console.log(await client.isTrusted(sender, required(args[0])));
       return;
     }
     case "revoke": {
-      const client = createClient(provider);
+      const client = await createClient(provider);
       const wallet = await walletFor("sender");
       const txHash = await client.revokeTrust(wallet, required(args[0]));
       await confirm(txHash, wallet);
       return report("Revoked", txHash);
+    }
+    case "agent": {
+      const { agent } = await agentOf("recipient");
+      console.log(`agent address ${agent.address}\nscript hash   ${agent.hash}`);
+      return;
+    }
+    case "agent-register": {
+      const { wallet, agent, input } = await agentOf("recipient");
+      const txHash = await registerAgent(input, agent);
+      if (!txHash) return console.log("already registered");
+      await confirm(txHash, wallet);
+      return report("Registered the agent", txHash);
+    }
+    case "agent-claim": {
+      const { wallet, agent } = await agentOf("recipient");
+      const client = await createClient(provider);
+      const send = await find(client, required(args[0]));
+      const txHash = await client.claim(send, wallet, { authorizer: agent.authorizer });
+      await confirm(txHash, wallet);
+      return report("agent claim", txHash);
+    }
+    case "agent-sweep": {
+      const { wallet, input } = await agentOf("recipient");
+      const txHash = await sweepAgent(input);
+      await confirm(txHash, wallet);
+      return report("Moved the agent's funds to its operator", txHash);
+    }
+    case "notify": {
+      const url = process.env.NOTIFY_WEBHOOK_URL;
+      if (!url) throw new Error("Set NOTIFY_WEBHOOK_URL");
+      const client = await createClient(provider);
+      let state: NotifyState = existsSync(NOTIFY_STATE)
+        ? (JSON.parse(readFileSync(NOTIFY_STATE, "utf-8")) as NotifyState)
+        : {};
+      for (;;) {
+        try {
+          state = await notifyPass(
+            client,
+            provider,
+            state,
+            async (event) => {
+              await webhook(url)(event);
+              console.log(`${event.type} ${event.ref}`);
+            },
+            process.env.NOTIFY_ADDRESS,
+          );
+          writeFileSync(NOTIFY_STATE, `${JSON.stringify(state)}\n`);
+        } catch (err) {
+          console.error(err instanceof Error ? err.message : err);
+        }
+        if (args.includes("--once")) return;
+        await new Promise((r) => setTimeout(r, 30_000));
+      }
     }
     default:
       throw new Error(USAGE);

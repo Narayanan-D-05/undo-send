@@ -62,6 +62,12 @@ Off-chain only (the SDK): expiry within `min_expiry_ms..max_expiry_ms`, and for
 an untrusted send a delay of at least `min_untrusted_delay_ms`. These protect
 the sender from their own mistake, so the sender is the one applying them.
 
+## Script recipients
+
+The recipient credential may be a script; a claim then needs a withdrawal from
+it. `agent_receiver(owner)` is an example: it approves, and lets funds be moved,
+only with `owner`'s signature. Its stake credential must be registered once.
+
 ## Invariants
 
 1. Funds leave only to the recipient (claim) or the sender (cancel, refund).
