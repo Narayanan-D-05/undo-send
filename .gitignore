@@ -41,3 +41,7 @@ off-chain/deployment.e2e.json
 off-chain/notify-state.json
 e2e-report.devnet.md
 .yaci-devnet.log
+
+# Written by Yaci DevKit while a devnet runs
+devnet/logs/
+devnet/yaci-cli.history
